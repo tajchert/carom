@@ -4,6 +4,15 @@ All notable changes to Carom are listed here. Versions apply to the whole projec
 the Mac app and the Hub are released together under one `vX.Y.Z` tag. Mac-only updates use a
 `macos-vX.Y.Z` tag and leave the Android app and Hub versions unchanged.
 
+## [1.1.3] - 2026-11-29 (macOS only)
+
+### 💻 Mac app
+
+- **Click to open on the web.** Clicking a notification from Instagram, Messenger, Facebook or X
+  (the banner, a card or a row in the menu) opens it in your browser. Instagram DMs and
+  Messenger chats open the conversation itself; other notifications open the app's inbox or
+  notifications page. Cards and menu rows also get **Open in Browser** in their right-click menu.
+
 ## [1.1.2] - 2026-11-07 (macOS only)
 
 ### 💻 Mac app
