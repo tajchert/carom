@@ -16,11 +16,13 @@ public struct PresentedNotification: Sendable, Equatable {
     public var passive: Bool
     /// The app's inline-reply action, when the phone takes actions from this Mac.
     public var reply: ReplyTarget?
+    /// The app's web page, opened by a click on the notification.
+    public var webLink: URL?
 
     public init(
         phoneId: String, phoneName: String, appId: String, appName: String,
         title: String?, text: String?, key: String, msgId: String,
-        passive: Bool = false, reply: ReplyTarget? = nil
+        passive: Bool = false, reply: ReplyTarget? = nil, webLink: URL? = nil
     ) {
         self.phoneId = phoneId
         self.phoneName = phoneName
@@ -32,6 +34,7 @@ public struct PresentedNotification: Sendable, Equatable {
         self.msgId = msgId
         self.passive = passive
         self.reply = reply
+        self.webLink = webLink
     }
 }
 
@@ -52,6 +55,7 @@ public enum NativeNotificationEvent: Sendable, Equatable {
     case copiedCode(String)
     case copiedText
     case reply(phoneId: String, key: String, msgId: String, index: Int, title: String, text: String)
+    case openWeb(URL)
 }
 
 /// What a notification looks like, without any UserNotifications types. Pure and testable.
@@ -79,6 +83,7 @@ public struct NotificationContentSpec: Sendable, Equatable {
             info["replyIndex"] = String(reply.index)
             info["replyTitle"] = reply.title
         }
+        if let link = n.webLink { info["webLink"] = link.absoluteString }
         return NotificationContentSpec(
             identifier: identifier(phoneId: n.phoneId, key: n.key),
             threadIdentifier: "\(n.phoneId)/\(n.appId)",
@@ -262,6 +267,9 @@ public final class NotificationPresenter: NSObject, UNUserNotificationCenterDele
                   let text = replyText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty
             else { return nil }
             return (.reply(phoneId: phoneId, key: key, msgId: msgId, index: index, title: title, text: text), nil)
+        case UNNotificationDefaultActionIdentifier:
+            guard let link = info["webLink"].flatMap(URL.init(string:)), link.scheme == "https" else { return nil }
+            return (.openWeb(link), nil)
         default:
             return nil
         }

@@ -39,7 +39,8 @@ extension PresentedNotification {
         self.init(phoneId: card.phoneId, phoneName: card.phoneName ?? "", appId: card.posted.app.id,
                   appName: card.posted.app.name, title: card.posted.title, text: card.posted.text,
                   key: card.posted.key, msgId: card.msgId, passive: passive,
-                  reply: card.replyAction.map { ReplyTarget(index: $0.index, title: $0.title) })
+                  reply: card.replyAction.map { ReplyTarget(index: $0.index, title: $0.title) },
+                  webLink: card.webLink)
     }
 }
 
@@ -97,6 +98,8 @@ public final class NotificationCoordinator {
     @ObservationIgnored public var sendDismiss: (@MainActor (CardItem) async -> Void)?
     /// Writes a code to the clipboard without syncing it back. Set by the app.
     @ObservationIgnored public var copy: (@MainActor (String) -> Void)?
+    /// Opens a card's web page in the default browser.
+    @ObservationIgnored public var openURL: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
     @ObservationIgnored private var asleepTasks: [String: Task<Void, Never>] = [:]
     /// Action msg_id → card id, until the phone's result arrives.
     @ObservationIgnored private var pendingActions: [String: String] = [:]
@@ -271,6 +274,10 @@ public final class NotificationCoordinator {
             deliver(.answer, for: item)
         case .decline:
             deliver(.decline, for: item)
+        case .openWeb:
+            guard let url = item.webLink else { return true }
+            openURL(url)
+            close(cardId)
         }
         return true
     }

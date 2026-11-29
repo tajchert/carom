@@ -49,7 +49,9 @@ struct NotificationCardView: View {
         .foregroundStyle(ink.primary)
         .background { CardBackground(fill: style.fill) }
         .contentShape(RoundedRectangle(cornerRadius: CardMetrics.corner, style: .continuous))
+        .onTapGesture { if item.webLink != nil { perform(.openWeb) } }
         .contextMenu {
+            if item.webLink != nil { Button("Open in Browser") { perform(.openWeb) } }
             if let code = item.code { Button("Copy code") { perform(.copyCode(code)) } }
             Button("Dismiss on phone") { perform(.dismiss) }
         }

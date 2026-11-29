@@ -118,6 +118,8 @@ final class AppModel {
         var lateThreshold: TimeInterval = 120
         /// Late notifications at least this many in one burst post a single summary.
         var lateSummaryMinimum = 4
+        /// Opens a notification's web page in the default browser.
+        var openURL: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
         /// A burst of late notifications is over after this long without another.
         var lateSummaryDelay: Duration = .seconds(2)
     }
@@ -532,7 +534,8 @@ final class AppModel {
             let code = CodeExtractor.code(in: n)
             let recent = RecentNotification(phoneId: sender.id, phoneName: sender.name, appId: n.app.id,
                                             appName: n.app.name, title: n.title, text: text, key: n.key,
-                                            msgId: msgId, code: code, date: postedDate(n.postedAt), icon: n.app.icon)
+                                            msgId: msgId, code: code, date: postedDate(n.postedAt), icon: n.app.icon,
+                                            webLink: n.webLink)
             if n.resync == true {
                 // A copy re-sent after a restart: menu list and Live Updates chip only, no alert.
                 guard activity.addResynced(recent) else { return }
@@ -751,6 +754,8 @@ final class AppModel {
             _ = try? await sync.send(NotificationDismiss(key: key), replyTo: msgId, only: nil)
         case .copiedCode, .copiedText:
             noteOwnCopy()
+        case .openWeb(let url):
+            openWeb(url)
         case .reply(let phoneId, let key, let msgId, let index, let title, let text):
             let action = CardAction.reply(index: index, title: title, text: text)
             if !notifications.perform(action, on: CardItem.id(phoneId: phoneId, key: key)) {
@@ -792,6 +797,7 @@ final class AppModel {
         notifications.sendDismiss = { [weak self] item in
             await self?.perform(.dismissOnPhone(phoneId: item.phoneId, key: item.posted.key, msgId: item.msgId))
         }
+        notifications.openURL = { [weak self] url in self?.openWeb(url) }
         notifications.copy = { [weak self] code in
             guard let self else { return }
             // Written with the watcher's marker, and not sent straight back to the phone.
@@ -802,6 +808,11 @@ final class AppModel {
 
     /// Our own copy of a notification's code or text: automatic sending pauses briefly, so it is
     /// not sent straight back to the phone.
+    /// Opens a notification's web page (`WebLinks`) in the default browser.
+    func openWeb(_ url: URL) {
+        options.openURL(url)
+    }
+
     private func noteOwnCopy() {
         suppressCopiesUntil = options.now().addingTimeInterval(options.copySuppression)
     }

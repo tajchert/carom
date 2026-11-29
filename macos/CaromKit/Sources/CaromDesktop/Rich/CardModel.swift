@@ -28,7 +28,7 @@ extension CardItem {
 
 public enum CardAction: Sendable, Equatable {
     case copyCode(String), button(index: Int, title: String), reply(index: Int, title: String, text: String),
-         answer, decline, dismiss
+         answer, decline, dismiss, openWeb
 }
 
 public enum ActionStatus: Sendable, Equatable { case idle, sending, sent, asleep, gone, changed, blocked, failed }
@@ -96,6 +96,9 @@ extension CardItem {
 
     /// Live Updates and incoming calls sit at the top of the panel and change in place.
     public var isPinned: Bool { isLive || isIncomingCall }
+
+    /// The app's web page (`WebLinks`), opened by a click on the card.
+    public var webLink: URL? { posted.webLink }
 
     public var isConversation: Bool { posted.template == "messaging" || !(posted.messages ?? []).isEmpty }
 

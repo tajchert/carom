@@ -16,6 +16,8 @@ struct RecentNotification: Identifiable, Equatable, Sendable {
     var date: Date
     /// The app icon (`posted.app.icon`); nil shows the first-letter placeholder.
     var icon: BlobRef? = nil
+    /// The app's web page (`WebLinks`), opened by a click on the row.
+    var webLink: URL? = nil
 }
 
 /// A clipboard item that went in or out. Kept in memory only.

@@ -331,8 +331,13 @@ private struct NotificationRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(rowTint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .onHover { hovering = $0 }
+        .onTapGesture { if let link = item.webLink { model.openWeb(link) } }
         .contextMenu {
+            if let link = item.webLink {
+                Button("Open in Browser") { model.openWeb(link) }
+            }
             if let code = item.code {
                 Button("Copy Code \(code)") { model.copy(code, sensitive: true) }
             }
