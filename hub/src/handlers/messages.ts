@@ -117,8 +117,15 @@ export const fetchMessages: Handler = (call) => {
   const limit = parseIntParam(call.url.searchParams.get("limit"), "limit", DEFAULT_FETCH_LIMIT, 1, MAX_FETCH_LIMIT);
   const rows = unackedFor(hub.sql, caller.id, caller.cursor, now, limit + 1).toArray();
   // Envelopes are stored as JSON text; splice them in instead of re-parsing.
-  const items = rows.slice(0, limit).map((r) => `{"seq":${r.seq},"envelope":${r.envelope}}`);
-  return new Response(`{"messages":[${items.join(",")}],"more":${rows.length > limit}}`, {
+  const items: string[] = [];
+  let bytes = 0;
+  for (const r of rows.slice(0, limit)) {
+    const item = `{"seq":${r.seq},"envelope":${r.envelope}}`;
+    if (items.length > 0 && bytes + item.length > WS_PAGE_BYTES) break;
+    items.push(item);
+    bytes += item.length;
+  }
+  return new Response(`{"messages":[${items.join(",")}],"more":${rows.length > items.length}}`, {
     headers: { "content-type": "application/json" },
   });
 };

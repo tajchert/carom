@@ -515,7 +515,7 @@ Errors use the form `{"error": {"code": "snake_case", "message": "…"}}`, with 
 | `PUT /v1/devices/self/record` | device | `{record}` → `{}` |
 | `DELETE /v1/devices/:id` | device | → `{}`. Revokes the device. `self` is allowed. |
 | `POST /v1/messages` | device | `{envelope}` → `{seq, duplicate, online}` |
-| `GET /v1/messages?limit=N` | device | → `{messages:[{seq, envelope}], more}` (unacknowledged, in `seq` order, N ≤ 200) |
+| `GET /v1/messages?limit=N` | device | → `{messages:[{seq, envelope}], more}` (unacknowledged, in `seq` order, at most N ≤ 200 and 1 MiB per page; `more` is true while more remain) |
 | `POST /v1/acks` | device | `{up_to: seq}` → `{}` (cumulative: everything ≤ `up_to` addressed to this device is acknowledged) |
 | `GET /v1/ws` | device | WebSocket upgrade, see §7 |
 | `PUT /v1/blobs/:id?ttl_s=N[&msg_id=uuid]` | device | raw ciphertext (`application/octet-stream`) → 201 `{id, size, expires_at}`, or 200 with the same fields when the blob already exists. `size` is the stored ciphertext length in bytes, not the BlobRef's plaintext `size` (§11.1) |

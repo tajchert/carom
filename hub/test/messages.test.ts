@@ -1,5 +1,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { MAX_ENVELOPE_BYTES } from "../src/envelope";
+import { WS_PAGE_BYTES } from "../src/handlers/messages";
 import { ALARM_BUCKET_MS, type Hub } from "../src/hub";
 import {
   api,
@@ -73,6 +75,23 @@ describe("POST /v1/messages + GET /v1/messages + acks", () => {
     await call("POST", "/v1/acks", { token: b.token, body: { up_to: 10 ** 12 } });
     const next = await send(a, { to: [b.id] });
     expect((await inbox(b)).messages.map((m: Json) => m.seq)).toEqual([next.seq]);
+  });
+
+  it("caps a page at WS_PAGE_BYTES and sets more, so large envelopes page through", async () => {
+    const { a, b } = await trio();
+    const envelope = JSON.stringify({ p: "x".repeat(MAX_ENVELOPE_BYTES - 16) });
+    const seqs = await fillQueue(a, [b.id], 30, envelope);
+    const seen: number[] = [];
+    for (;;) {
+      const page = await inbox(b);
+      expect(JSON.stringify(page.messages).length).toBeLessThanOrEqual(WS_PAGE_BYTES);
+      expect(page.messages.length).toBeGreaterThan(0);
+      seen.push(...page.messages.map((m: Json) => m.seq));
+      if (!page.more) break;
+      expect(page.messages.length).toBeLessThan(30);
+      await call("POST", "/v1/acks", { token: b.token, body: { up_to: seen.at(-1) } });
+    }
+    expect(seen).toEqual(seqs);
   });
 
   it("never reuses a seq hidden behind a cursor after messages are deleted", async () => {
