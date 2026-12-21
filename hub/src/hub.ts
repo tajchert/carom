@@ -21,12 +21,18 @@ import { earliestPairingExpiry, expirePairings } from "./store/pairings";
 import { setupFingerprint } from "./token";
 import { isObject } from "./validate";
 
-/** Sets the single alarm to the earliest pending expiry, only when work exists. */
+/**
+ * Alarms fire on multiples of this, so expiries close together share one wake-up. Every read
+ * filters on expires_at, so a row that outlives its expiry until the next bucket is never served.
+ */
+export const ALARM_BUCKET_MS = 5 * 60 * 1000;
+
+/** Arms the single alarm for the bucket of the earliest pending expiry, only when work exists. */
 async function scheduleAlarm(storage: DurableObjectStorage): Promise<void> {
   const sql = storage.sql;
   const expiries = [earliestMessageExpiry(sql), earliestPairingExpiry(sql), earliestBlobExpiry(sql)].filter((t) => t !== null);
   if (expiries.length === 0) return;
-  const next = Math.min(...expiries);
+  const next = Math.ceil(Math.min(...expiries) / ALARM_BUCKET_MS) * ALARM_BUCKET_MS;
   const current = await storage.getAlarm();
   if (current === null || next < current) await storage.setAlarm(next);
 }

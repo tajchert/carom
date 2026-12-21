@@ -2,7 +2,7 @@
 
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Hub } from "../src/hub";
+import { ALARM_BUCKET_MS, type Hub } from "../src/hub";
 import { BLOB_QUOTA_BYTES } from "../src/handlers/blobs";
 import { BLOB_BODY_LIMIT } from "../src/routes";
 import {
@@ -178,7 +178,7 @@ describe("blob lifetime", () => {
     // The alarm follows the earliest expiry of messages, pairings and blobs.
     const alarm = await runInDurableObject(hubStub(), (_hub: Hub, state) => state.storage.getAlarm());
     expect(alarm).not.toBeNull();
-    expect(alarm!).toBeLessThanOrEqual(Date.now() + 60_000);
+    expect(alarm!).toBeLessThanOrEqual(Date.now() + 60_000 + ALARM_BUCKET_MS);
 
     await hubSql("UPDATE blobs SET expires_at = ? WHERE id = ?", Date.now() - 1, blobId(soon));
     expect(await runDurableObjectAlarm(hubStub())).toBe(true);

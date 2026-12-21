@@ -1,5 +1,6 @@
-import { runDurableObjectAlarm } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { ALARM_BUCKET_MS, type Hub } from "../src/hub";
 import {
   api,
   b64,
@@ -240,6 +241,24 @@ describe("retention", () => {
     expect((await inbox(b)).messages.map((m: Json) => m.seq)).toEqual([keep.seq]);
     expect(await runDurableObjectAlarm(hubStub())).toBe(true);
     expect(await hubSql<{ seq: number }>("SELECT seq FROM messages")).toEqual([{ seq: keep.seq }]);
+  });
+
+  it("arms the alarm on a coarse bucket, so nearby expiries share one wake-up", async () => {
+    const { a, b } = await trio();
+    const seqs: number[] = [];
+    for (let i = 0; i < 3; i++) seqs.push((await send(a, { to: [b.id], ttl_s: 3600 })).seq);
+    const base = Date.now();
+    await hubSql("UPDATE messages SET expires_at = ? WHERE seq = ?", base - 1, seqs[0]!);
+    await hubSql("UPDATE messages SET expires_at = ? WHERE seq = ?", base + 10_000, seqs[1]!);
+    await hubSql("UPDATE messages SET expires_at = ? WHERE seq = ?", base + 20_000, seqs[2]!);
+    expect(await runDurableObjectAlarm(hubStub())).toBe(true);
+    const alarm = await runInDurableObject(hubStub(), (_hub: Hub, state) => state.storage.getAlarm());
+    expect(alarm! % ALARM_BUCKET_MS).toBe(0);
+    expect(alarm!).toBeGreaterThanOrEqual(base + 20_000);
+    expect(alarm!).toBeLessThan(base + 10_000 + ALARM_BUCKET_MS);
+    // An armed alarm is never moved later.
+    await send(a, { to: [b.id], ttl_s: 3600 });
+    expect(await runInDurableObject(hubStub(), (_hub: Hub, state) => state.storage.getAlarm())).toBe(alarm);
   });
 
   it("throttles last_seen writes to once per 10 minutes", async () => {

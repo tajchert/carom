@@ -743,7 +743,8 @@ the user the phone is asleep after 30 seconds without a result.
 - Unclaimed pairings expire after 5 minutes. A pending device whose pairing expired is deleted.
 - A blob is deleted at its own expiry, when the message it was uploaded with is superseded,
   or when its uploader is revoked. Changing `SETUP_TOKEN` (Hub reset, §6) deletes every blob.
-- The Hub uses one alarm, scheduled for the earliest expiry of any message, pairing or blob.
+- The Hub uses one alarm, scheduled for the earliest expiry of any message, pairing or blob,
+  rounded up to a 5-minute boundary. Expired rows are never served while they wait for it.
 
 ## 11. Blobs
 
