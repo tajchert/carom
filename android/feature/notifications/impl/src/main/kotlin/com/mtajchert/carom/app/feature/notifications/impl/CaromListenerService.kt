@@ -141,7 +141,9 @@ class CaromListenerService : NotificationListenerService() {
         stop()
         super.onListenerDisconnected()
         // The system unbinds a listener on its own at times (low memory, an update of the notification
-        // service); ask to be bound again unless access was revoked or a rebind is already pending.
+        // service). Asking to be bound again is best effort: the platform only honours requestRebind
+        // after a requestUnbind, so after a system unbind it likely does nothing, and the listener
+        // returns when the system binds it again. Not asked when access was revoked or one is pending.
         if (rebind.onDisconnected(accessGranted())) {
             Log.i(TAG, "listener_rebind")
             try {
@@ -231,9 +233,9 @@ class CaromListenerService : NotificationListenerService() {
 }
 
 /**
- * Decides whether a listener disconnect asks the system to bind again: not when access was
- * revoked, and not while a rebind is still pending (our own unbind, or one already requested),
- * so disconnects never pile up rebind requests.
+ * Decides whether a listener disconnect asks, best effort, for the system to bind again: not when
+ * access was revoked, and not while a rebind is still pending (our own unbind, or one already
+ * requested), so disconnects never pile up rebind requests.
  */
 internal class RebindGate {
     @Volatile private var pending = false

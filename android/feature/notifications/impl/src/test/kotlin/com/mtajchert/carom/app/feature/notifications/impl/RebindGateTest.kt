@@ -6,7 +6,7 @@ import org.junit.Test
 
 class RebindGateTest {
     @Test
-    fun `a disconnect by the system requests one rebind until the listener connects again`() {
+    fun `a disconnect by the system makes one best-effort rebind request until the listener connects again`() {
         val gate = RebindGate()
         assertTrue(gate.onDisconnected(accessGranted = true))
         assertFalse("no second request while one is pending", gate.onDisconnected(accessGranted = true))
