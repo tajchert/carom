@@ -7,6 +7,7 @@ import com.mtajchert.carom.app.core.data.sync.SendResult
 import com.mtajchert.carom.app.core.model.AppForwardingMode
 import com.mtajchert.carom.app.core.model.UserPreferences
 import com.mtajchert.carom.app.core.protocol.MessageTypes
+import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import com.mtajchert.carom.app.core.testing.sync.FakeCaromSync
 import com.mtajchert.carom.app.feature.notifications.impl.DefaultBlobUploader
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -148,6 +149,20 @@ class MediaBridgeTest {
         settle()
         assertEquals(3, h.uploader.uploads.size)
         assertEquals(ART_REF, h.states()[3].art)
+    }
+
+    @Test
+    fun `an unreadable vault neither crashes nor stops the bridge`() = runTest {
+        val session = FakeMediaSession().also { h.source.sessions[1] = it }
+        h.uploader.failNext = VaultUnavailableException(java.io.IOException("keystore"))
+        val bridge = h.start(this)
+        bridge.onPosted(h.sbn(1))
+        settle()
+        assertTrue(h.sync.sent.isEmpty())
+
+        session.change()
+        settle()
+        assertEquals(ART_REF, h.states().single().art)
     }
 
     @Test

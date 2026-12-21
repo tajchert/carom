@@ -6,6 +6,7 @@ import com.mtajchert.carom.app.core.data.runtime.ActionWindowHold
 import com.mtajchert.carom.app.core.data.runtime.ActivitySignal
 import com.mtajchert.carom.app.core.data.sync.CaromSync
 import com.mtajchert.carom.app.core.data.sync.SendResult
+import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import com.mtajchert.carom.app.core.data.work.SyncWorkScheduler
 import com.mtajchert.carom.app.core.model.AppForwardingMode
 import com.mtajchert.carom.app.core.protocol.MessageBodies
@@ -111,6 +112,9 @@ class MediaBridge @Inject constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: RuntimeException) {
+                    env.log("media_failed", e.javaClass.simpleName)
+                } catch (e: VaultUnavailableException) {
+                    // A slow Keystore must not end the loop or the process; the next change sends again.
                     env.log("media_failed", e.javaClass.simpleName)
                 }
             }

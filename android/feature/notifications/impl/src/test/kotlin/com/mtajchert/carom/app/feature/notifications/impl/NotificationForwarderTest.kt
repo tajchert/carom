@@ -8,6 +8,7 @@ import com.mtajchert.carom.app.core.model.AppForwardingMode
 import com.mtajchert.carom.app.core.model.UserPreferences
 import com.mtajchert.carom.app.core.protocol.MessageBodies
 import com.mtajchert.carom.app.core.protocol.MessageTypes
+import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import com.mtajchert.carom.app.core.testing.repository.FakeUserPreferencesRepository
 import com.mtajchert.carom.app.core.testing.sync.FakeCaromSync
 import com.mtajchert.carom.app.core.testing.sync.FakeSyncWorkScheduler
@@ -832,6 +833,52 @@ class NotificationForwarderTest {
         assertEquals(listOf("notification_failed IllegalStateException"), logged)
     }
 
+    private fun vaultDown() = VaultUnavailableException(java.io.IOException("keystore"))
+
+    @Test
+    fun `a post that hits an unreadable vault is tried again, not dropped`() = runTest {
+        val f = forwarder()
+        sync.failNextSend = vaultDown()
+        f.onPosted("k1") { snapshot(text = "hi") }
+        runCurrent()
+        assertTrue(fake.sent.isEmpty())
+        assertEquals(listOf("notification_failed VaultUnavailableException"), logged)
+
+        advanceTimeBy(NotificationForwarder.VAULT_RETRY_MS)
+        runCurrent()
+        assertEquals(listOf("hi"), fake.sent.indices.map { postedText(it) })
+        assertEquals(setOf("k1"), forwardedKeys.keys)
+    }
+
+    @Test
+    fun `a vault retry gives way to a newer state or a removal`() = runTest {
+        val f = forwarder()
+        sync.failNextSend = vaultDown()
+        f.onPosted("k1") { snapshot(text = "old") }
+        runCurrent()
+        sync.failNextSend = vaultDown()
+        f.onPosted("k2") { snapshot(key = "k2") }
+        runCurrent()
+        assertTrue(fake.sent.isEmpty())
+
+        f.onPosted("k1") { snapshot(text = "new") }
+        f.onRemoved("k2")
+        advanceTimeBy(NotificationForwarder.VAULT_RETRY_MS * 4)
+        runCurrent()
+        assertEquals(listOf("k1"), fake.sent.map { it.body["key"]!!.jsonPrimitive.content })
+        assertEquals("new", postedText(0))
+    }
+
+    @Test
+    fun `a fetch after a send that hits an unreadable vault does not crash`() = runTest {
+        sync.failFetch = vaultDown()
+        forwarder().onPosted("k1") { snapshot() }
+        runCurrent()
+        assertEquals(1, fake.sent.size)
+        assertEquals(1, sync.fetches)
+        assertEquals(listOf("fetch_failed VaultUnavailableException"), logged)
+    }
+
     @Test
     fun `a removal that did not go out keeps the key so reconcile sends it again`() = runTest {
         val f = forwarder()
@@ -981,10 +1028,12 @@ class NotificationForwarderTest {
         var fetches = 0
         var tooLargeFirst = false
         var failNextSend: Exception? = null
+        var failFetch: Exception? = null
         val tooLargeBodies = mutableListOf<JsonObject>()
 
         override suspend fun fetchMessages(): FetchResult {
             fetches++
+            failFetch?.let { throw it }
             return inner.fetchMessages()
         }
 

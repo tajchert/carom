@@ -73,9 +73,14 @@ class FakeMediaSessionSource : MediaSessionSource {
 class FakeArtUploader : MediaArtUploader {
     val uploads = mutableListOf<EncodedArt>()
     var result: MessageBodies.BlobRef? = ART_REF
+    var failNext: Exception? = null
 
     override suspend fun upload(art: EncodedArt): MessageBodies.BlobRef? {
         uploads += art
+        failNext?.let {
+            failNext = null
+            throw it
+        }
         return result
     }
 }

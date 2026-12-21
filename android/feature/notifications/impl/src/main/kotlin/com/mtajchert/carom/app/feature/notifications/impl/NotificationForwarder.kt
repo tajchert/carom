@@ -8,10 +8,12 @@ import com.mtajchert.carom.app.core.data.work.SyncWorkScheduler
 import com.mtajchert.carom.app.core.model.AppForwardingMode
 import com.mtajchert.carom.app.core.protocol.MessageBodies
 import com.mtajchert.carom.app.core.protocol.MessageTypes
+import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -83,7 +85,7 @@ class NotificationForwarder(
 
     private sealed interface Work {
         /** [catchUp]: shown before the listener connected; sent as a resync copy, never alerting. */
-        class Post(val read: suspend () -> NotificationSnapshot?, val catchUp: Boolean = false) : Work
+        class Post(val read: suspend () -> NotificationSnapshot?, val catchUp: Boolean = false, val attempt: Int = 0) : Work
 
         data object Remove : Work
     }
@@ -114,6 +116,9 @@ class NotificationForwarder(
 
     private val lock = Any()
     private val slots = HashMap<String, Slot>()
+
+    /** Posts waiting to be tried again after [VaultUnavailableException], by key. Guarded by [lock]. */
+    private val retries = HashMap<String, Work.Post>()
 
     /** Image loads that timed out and still hold a thread, by key. Guarded by [lock]. */
     private val stuckLoads = HashMap<String, Job>()
@@ -324,6 +329,7 @@ class NotificationForwarder(
     private fun submit(key: String, work: Work) {
         var start = false
         val slot = synchronized(lock) {
+            retries.remove(key)
             val s = slots.getOrPut(key) { Slot() }
             // A catch-up copy never replaces a live state already waiting.
             if (work is Work.Post && work.catchUp && s.work != null) return
@@ -363,12 +369,27 @@ class NotificationForwarder(
                     }
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: VaultUnavailableException) {
+                    // The Keystore was slow or unreadable, which is not "not paired": try this state again.
+                    env.log("notification_failed", e.javaClass.simpleName)
+                    if (work is Work.Post && work.attempt < VAULT_RETRIES) retryLater(key, work)
                 } catch (e: Exception) {
                     // Any failure (an IOException from the hub, a GeneralSecurityException from the keystore) is
                     // logged and the loop goes on: a worker that died here would leave its slot marked running,
                     // and every later state of this key would wait for it forever.
                     env.log("notification_failed", e.javaClass.simpleName)
                 }
+            }
+        }
+    }
+
+    /** Submits [work] again after [VAULT_RETRY_MS] unless a newer state or a removal of [key] came first. */
+    private fun retryLater(key: String, work: Work.Post) {
+        synchronized(lock) { retries[key] = work }
+        scope.launch {
+            delay(VAULT_RETRY_MS)
+            if (synchronized(lock) { retries.remove(key, work) }) {
+                submit(key, Work.Post(work.read, work.catchUp, work.attempt + 1))
             }
         }
     }
@@ -403,10 +424,15 @@ class NotificationForwarder(
         if (synchronized(throttle) { throttle.isDuplicate(key, work.hash) }) return
         val refs = if (work.images.isEmpty()) emptyMap() else uploader.upload(work.images)
         synchronized(throttle) { throttle.markSent(key, env.now(), work.hash, work.traits) }
-        var result = sendBody(work, refs, NotificationMapper.MAX_BODY_BYTES)
-        if (result == SendResult.TooLarge) {
-            // The 64 KB budget leaves headroom, but JSON escaping can still push a body over; retry with a smaller one.
-            result = sendBody(work, refs, NotificationMapper.FALLBACK_BODY_BYTES)
+        val result = try {
+            sendBody(work, refs, NotificationMapper.MAX_BODY_BYTES).let {
+                // The 64 KB budget leaves headroom, but JSON escaping can still push a body over; retry with a smaller one.
+                if (it == SendResult.TooLarge) sendBody(work, refs, NotificationMapper.FALLBACK_BODY_BYTES) else it
+            }
+        } catch (e: VaultUnavailableException) {
+            // Not sent: a retry of the same state must not be taken for a duplicate.
+            synchronized(throttle) { throttle.forgetContent(key) }
+            throw e
         }
         if (result is SendResult.Sent || result is SendResult.Queued) {
             forwarded.add(key, env.now())
@@ -468,7 +494,14 @@ class NotificationForwarder(
         synchronized(fetchLock) {
             if (fetchJob?.isActive == true || now - lastFetchAt < FETCH_INTERVAL_MS) return
             lastFetchAt = now
-            fetchJob = scope.launch { sync.fetchMessages() }
+            fetchJob = scope.launch {
+                try {
+                    sync.fetchMessages()
+                } catch (e: VaultUnavailableException) {
+                    // An uncaught exception here would end the process; the next send fetches again.
+                    env.log("fetch_failed", e.javaClass.simpleName)
+                }
+            }
         }
     }
 
@@ -503,6 +536,8 @@ class NotificationForwarder(
         const val FETCH_INTERVAL_MS = 15_000L
         const val RESYNC_MAX = 50
         const val IMAGE_LOAD_TIMEOUT_MS = 10_000L
+        const val VAULT_RETRY_MS = 5_000L
+        const val VAULT_RETRIES = 3
         private const val RESYNC_TTL_S = 86_400L
     }
 }
