@@ -150,6 +150,16 @@ describe("PUT, HEAD and GET /v1/blobs/:id", () => {
     expect((await putBlob(a, kept)).status).toBe(200);
   });
 
+  it("frees expired blobs before refusing an upload for quota", async () => {
+    const a = await setupFirstDevice();
+    const old = filled(100, 20);
+    expect((await putBlob(a, old)).status).toBe(201);
+    await hubSql("UPDATE meta SET value = ? WHERE key = 'blob_bytes'", String(BLOB_QUOTA_BYTES - 50));
+    await hubSql("UPDATE blobs SET expires_at = ?", Date.now() - 1);
+    expect((await putBlob(a, filled(100, 21))).status).toBe(201);
+    expect(await hubSql("SELECT COUNT(*) AS n FROM blobs")).toEqual([{ n: 1 }]);
+  });
+
   it("refuses pending devices with 403", async () => {
     const a = await setupFirstDevice();
     const { pair_id } = await call("POST", "/v1/pair/offer", { token: a.token, body: {} });

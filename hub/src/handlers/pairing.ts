@@ -11,6 +11,7 @@ import {
   PAIRING_TTL_MS,
   countOpenOffers,
   deletePairing,
+  expirePairings,
   getPairing,
   insertOffer,
   markAccepted,
@@ -80,6 +81,8 @@ export const accept: Handler = async ({ hub, request, now }) => {
   const hash = await tokenHash(token);
   // Re-check after the awaits: the first accept consumes the pairing.
   const p = acceptablePairing(hub.sql, pairId, now);
+  // A candidate of an expired pairing waits for the next alarm bucket; drop it before refusing.
+  if (getDevice(hub.sql, deviceId)) expirePairings(hub.sql, now);
   if (getDevice(hub.sql, deviceId)) throw new HttpError("conflict", "device already exists");
 
   const candidate: Candidate = {

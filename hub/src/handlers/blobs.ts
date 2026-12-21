@@ -7,7 +7,7 @@ import { b64encode } from "../encoding";
 import { HttpError, badRequest } from "../errors";
 import { UUID_V7 } from "../ids";
 import { BLOB_BODY_LIMIT } from "../routes";
-import { blobBytes, extendBlob, getBlob, getBlobData, insertBlob } from "../store/blobs";
+import { blobBytes, extendBlob, getBlob, getBlobData, insertBlob, purgeExpiredBlobs } from "../store/blobs";
 
 /** Total ciphertext kept across all blobs: 256 MiB (SPEC §6). */
 export const BLOB_QUOTA_BYTES = 256 * 1024 * 1024;
@@ -61,7 +61,10 @@ export const put: Handler = async (call) => {
     extendBlob(hub.sql, id, later, existing.msg_id !== null && existing.msg_id !== msgId);
     return Response.json({ id, size: existing.size, expires_at: later });
   }
-  if (blobBytes(hub.sql) + data.byteLength > BLOB_QUOTA_BYTES) {
+  const fits = () => blobBytes(hub.sql) + data.byteLength <= BLOB_QUOTA_BYTES;
+  // Expired blobs wait for the next alarm bucket; free them before refusing.
+  if (!fits()) purgeExpiredBlobs(hub.sql, now);
+  if (!fits()) {
     throw new HttpError("rate_limited", "blob storage is full", { quota: true });
   }
   insertBlob(hub.sql, { id, owner: caller.id, msgId, data, expiresAt });

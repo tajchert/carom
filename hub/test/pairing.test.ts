@@ -140,6 +140,18 @@ describe("pairing", () => {
     await call("GET", "/v1/devices", { token: b.token });
   });
 
+  it("lets a candidate of an expired pairing accept a new one before the alarm runs", async () => {
+    const a = await setupFirstDevice();
+    const first = await call("POST", "/v1/pair/offer", { token: a.token, body: {} });
+    const b = new TestDevice();
+    await call("POST", "/v1/pair/accept", { body: b.pairRequest(first.pair_id, secret()) });
+    await hubSql("UPDATE pairings SET expires_at = ? WHERE pair_id = ?", Date.now() - 1, first.pair_id);
+    const second = await call("POST", "/v1/pair/offer", { token: a.token, body: {} });
+    const accepted = await call("POST", "/v1/pair/accept", { body: b.pairRequest(second.pair_id, secret()) });
+    expect(accepted.device_id).toBe(b.id);
+    expect(await hubSql("SELECT pair_id FROM pairings")).toEqual([{ pair_id: second.pair_id }]);
+  });
+
   it("refuses to pair a key that is already a device", async () => {
     const a = await setupFirstDevice();
     const { pair_id } = await call("POST", "/v1/pair/offer", { token: a.token, body: {} });
