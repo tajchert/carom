@@ -410,8 +410,11 @@ class NotificationForwarder(
 
     private suspend fun sendRemoved(key: String) {
         synchronized(throttle) { throttle.forget(key) }
-        if (!forwarded.remove(key)) return
-        after(sync.send(MessageTypes.NOTIFICATION_REMOVED, NotificationMapper.removedJson(key)))
+        if (!forwarded.contains(key)) return
+        val result = sync.send(MessageTypes.NOTIFICATION_REMOVED, NotificationMapper.removedJson(key))
+        // Until the removal is out, the key stays known, so the next reconcile sends it again.
+        if (result is SendResult.Sent || result is SendResult.Queued) forwarded.remove(key)
+        after(result)
     }
 
     private fun after(result: SendResult) {

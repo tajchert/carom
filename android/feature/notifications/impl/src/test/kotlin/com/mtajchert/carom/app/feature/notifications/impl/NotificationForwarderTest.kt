@@ -739,6 +739,29 @@ class NotificationForwarderTest {
     }
 
     @Test
+    fun `a removal that did not go out keeps the key so reconcile sends it again`() = runTest {
+        val f = forwarder()
+        f.onPosted("k1") { snapshot() }
+        runCurrent()
+
+        fake.nextSendResult = SendResult.Dropped("01a1268a-e800-7000-8000-000000000000", "rate_limited")
+        f.onRemoved("k1")
+        runCurrent()
+        assertEquals(setOf("k1"), forwardedKeys.keys)
+
+        sync.failNextSend = java.io.IOException("hub down")
+        f.onRemoved("k1")
+        runCurrent()
+        assertEquals(setOf("k1"), forwardedKeys.keys)
+
+        fake.nextSendResult = SendResult.Sent("01a1268a-e800-7000-8000-000000000001")
+        forwarder().reconcile { emptySet() }
+        runCurrent()
+        assertEquals(MessageTypes.NOTIFICATION_REMOVED, sentTypes.last())
+        assertTrue(forwardedKeys.keys.isEmpty())
+    }
+
+    @Test
     fun `a key that had no recipients is not removed later`() = runTest {
         val f = forwarder()
         fake.nextSendResult = SendResult.NoRecipients
