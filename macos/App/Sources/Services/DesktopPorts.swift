@@ -75,7 +75,7 @@ struct DesktopServices {
 
     static func live() -> DesktopServices {
         DesktopServices(presenter: NotificationPresenter(center: .current()),
-                        clipboard: ClipboardWatcher(pasteboard: .general, interval: 0.5),
+                        clipboard: ClipboardWatcher(pasteboard: .general),
                         hotkey: HotkeyManager(), loginItem: SystemLoginItem(),
                         panel: RichPanelPresenter(), focus: SystemFocusStatus(), liveChipHost: StatusItemChipHost())
     }

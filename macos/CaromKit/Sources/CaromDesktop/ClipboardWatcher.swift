@@ -21,7 +21,9 @@ public enum PasteboardAccess: Sendable {
     case unknown
 }
 
-/// Watches the pasteboard by polling `changeCount` (no notification exists for it).
+/// Watches the pasteboard by polling `changeCount` (no notification exists for it). Polling
+/// pauses while the screen is locked or the Mac sleeps; a copy made just before is reported on
+/// the first poll after.
 ///
 /// Content is never logged. The poll reads text only when access is known not to prompt.
 @MainActor
@@ -37,16 +39,24 @@ public final class ClipboardWatcher {
 
     public var onCopy: ((ClipboardItem) -> Void)?
 
+    enum PauseReason: Hashable { case locked, asleep }
+
     private let pasteboard: NSPasteboard
     private let interval: TimeInterval
     private var timer: Timer?
     private var lastChangeCount: Int
+    private var running = false
+    private(set) var paused: Set<PauseReason> = []
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
-    public init(pasteboard: NSPasteboard = .general, interval: TimeInterval = 0.5) {
+    public init(pasteboard: NSPasteboard = .general, interval: TimeInterval = 1) {
         self.pasteboard = pasteboard
         self.interval = interval
         self.lastChangeCount = pasteboard.changeCount
     }
+
+    /// Whether the poll timer is scheduled now.
+    var isPolling: Bool { timer != nil }
 
     public var accessBehavior: PasteboardAccess {
         guard #available(macOS 15.4, *) else { return .unknown }
@@ -63,17 +73,55 @@ public final class ClipboardWatcher {
     public func start() {
         stop()
         lastChangeCount = pasteboard.changeCount
+        running = true
+        observe()
+        updateTimer()
+    }
+
+    public func stop() {
+        running = false
+        for (center, o) in observers { center.removeObserver(o) }
+        observers = []
+        paused = []
+        updateTimer()
+    }
+
+    func setPaused(_ reason: PauseReason, _ on: Bool) {
+        if on { paused.insert(reason) } else { paused.remove(reason) }
+        updateTimer()
+    }
+
+    private func updateTimer() {
+        let wanted = running && paused.isEmpty
+        if !wanted {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
+        guard timer == nil else { return }
         let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
-        t.tolerance = interval * 0.4  // lets the system coalesce wakeups
+        t.tolerance = interval * 0.5  // lets the system coalesce wakeups
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
 
-    public func stop() {
-        timer?.invalidate()
-        timer = nil
+    private func observe() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        let pairs: [(NotificationCenter, Notification.Name, PauseReason, Bool)] = [
+            (workspace, NSWorkspace.willSleepNotification, .asleep, true),
+            (workspace, NSWorkspace.didWakeNotification, .asleep, false),
+            (distributed, Notification.Name("com.apple.screenIsLocked"), .locked, true),
+            (distributed, Notification.Name("com.apple.screenIsUnlocked"), .locked, false),
+        ]
+        for (center, name, reason, on) in pairs {
+            let o = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setPaused(reason, on) }
+            }
+            observers.append((center, o))
+        }
     }
 
     /// Writes text and marks it as ours so the watcher does not send it back.

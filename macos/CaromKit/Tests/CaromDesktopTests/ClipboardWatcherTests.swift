@@ -23,6 +23,34 @@ import Testing
         for t in extra { pb.setData(Data(), forType: t) }
     }
 
+    @Test func pausesWhileLockedOrAsleepAndCatchesUpAfter() {
+        let (w, sink) = make()
+        defer { w.stop() }
+        #expect(w.isPolling)
+        w.setPaused(.locked, true)
+        w.setPaused(.asleep, true)
+        #expect(!w.isPolling)
+        copy("before lock")
+        w.setPaused(.asleep, false)
+        #expect(!w.isPolling)
+        w.setPaused(.locked, false)
+        #expect(w.isPolling)
+        w.poll()
+        #expect(sink.items.map(\.text) == ["before lock"])
+        w.stop()
+        #expect(!w.isPolling)
+    }
+
+    @Test func sleepAndWakeNotificationsPauseAndResume() {
+        let (w, _) = make()
+        defer { w.stop() }
+        let center = NSWorkspace.shared.notificationCenter  // in-process only
+        center.post(name: NSWorkspace.willSleepNotification, object: NSWorkspace.shared)
+        #expect(!w.isPolling)
+        center.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
+        #expect(w.isPolling)
+    }
+
     @Test func reportsPlainCopy() {
         let (w, sink) = make()
         defer { w.stop() }
