@@ -868,6 +868,8 @@ public actor SyncEngine {
                 state.lastClipboardTs = r.payload.ts
                 echo.noteReceived(clip.text, now: now)
             }
+            // The seen mark is written with the next debounced save or the ack, whichever comes
+            // first, so a crash in between can show a message twice: delivery is at least once.
             persist()
             guard let sender = state.directory[r.envelope.from]?.record else { return }
             await handler?.handle(IncomingMessage(received: r, sender: sender))
