@@ -620,6 +620,37 @@ class NotificationForwarderTest {
     }
 
     @Test
+    fun `while an image load of a key is stuck, its later states go out without images`() = runTest {
+        var loads = 0
+        val f = forwarder(
+            images = ImageLoader { sources ->
+                loads++
+                withContext(NonCancellable) { delay(60_000) } // a provider call that cannot be interrupted
+                encodeAll.load(sources)
+            },
+        )
+        fun post(text: String) = f.onPosted("k1") { withImage(text) }
+        post("1")
+        runCurrent()
+        advanceTimeBy(NotificationForwarder.IMAGE_LOAD_TIMEOUT_MS)
+        runCurrent()
+        advanceTimeBy(2_000)
+        post("2")
+        runCurrent()
+        assertEquals(listOf("1", "2"), fake.sent.indices.map { postedText(it) })
+        assertEquals("no second thread for the same key", 1, loads)
+        assertEquals(listOf("notification_images_timeout", "notification_images_skipped"), logged)
+
+        advanceTimeBy(60_000) // the stuck call returned
+        runCurrent()
+        post("3")
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(2, loads)
+    }
+
+    @Test
     fun `updates of different keys upload at the same time`() = runTest {
         val uploader = SlowUploader(delayMs = 5_000)
         val f = forwarder(images = encodeAll, uploader = uploader)

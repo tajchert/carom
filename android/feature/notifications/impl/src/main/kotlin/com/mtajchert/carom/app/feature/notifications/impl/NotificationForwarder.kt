@@ -113,6 +113,9 @@ class NotificationForwarder(
     private val lock = Any()
     private val slots = HashMap<String, Slot>()
 
+    /** Image loads that timed out and still hold a thread, by key. Guarded by [lock]. */
+    private val stuckLoads = HashMap<String, Job>()
+
     private val fetchLock = Any()
     private var lastFetchAt = Long.MIN_VALUE / 2
     private var fetchJob: Job? = null
@@ -211,7 +214,7 @@ class NotificationForwarder(
         val admitted = admission(n, resync = true) as? Admission.Admitted ?: return
         // Only the per-app icons: they come from the convergent cache; message-scoped images are skipped.
         val sources = n.imageSources.filterKeys { it.convergent && (!admitted.hide || it == ImageSlot.AppIcon) }
-        val encoded = loadImages(sources)
+        val encoded = loadImages(n.key, sources)
         val refs = if (encoded.isEmpty()) emptyMap() else uploader.upload(encoded)
         val work = Prepared(n.copy(imageSources = emptyMap()), admitted.label, admitted.hide, encoded, UpdateThrottle.Traits(), hash = "")
         val result = sendBody(work, refs, NotificationMapper.MAX_BODY_BYTES, requester)
@@ -268,7 +271,7 @@ class NotificationForwarder(
     private suspend fun prepare(p: Pending): Prepared {
         // Hide content shows the app icon only: nothing else is loaded, let alone uploaded.
         val sources = if (p.hide) p.n.imageSources.filterKeys { it == ImageSlot.AppIcon } else p.n.imageSources
-        val encoded = loadImages(sources)
+        val encoded = loadImages(p.n.key, sources)
         val plain = NotificationMapper.posted(p.n, p.appName, p.hide)
         return Prepared(
             n = p.n.copy(imageSources = emptyMap()),
@@ -281,15 +284,22 @@ class NotificationForwarder(
     }
 
     /**
-     * Loads [sources], giving up after [IMAGE_LOAD_TIMEOUT_MS]: a slow content provider must not
-     * hold this key's send, or its later states, forever. A blocked load is left to finish on its own.
+     * Loads [sources] of [key], giving up after [IMAGE_LOAD_TIMEOUT_MS]: a slow content provider must
+     * not hold this key's send, or its later states, forever. A blocked load cannot be interrupted and
+     * keeps its thread, so while one of [key] is still stuck, later states go out without images.
      */
-    private suspend fun loadImages(sources: Map<ImageSlot, ImageSource>): Map<ImageSlot, EncodedImage> {
+    private suspend fun loadImages(key: String, sources: Map<ImageSlot, ImageSource>): Map<ImageSlot, EncodedImage> {
         if (sources.isEmpty()) return emptyMap()
+        if (synchronized(lock) { key in stuckLoads }) {
+            env.log("notification_images_skipped")
+            return emptyMap()
+        }
         val load = scope.async { runCatching { images.load(sources) } }
         val result = withTimeoutOrNull(IMAGE_LOAD_TIMEOUT_MS) { load.await() }
         if (result == null) {
             load.cancel()
+            synchronized(lock) { stuckLoads[key] = load }
+            load.invokeOnCompletion { synchronized(lock) { stuckLoads.remove(key, load) } }
             env.log("notification_images_timeout")
             return emptyMap()
         }
