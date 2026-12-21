@@ -19,6 +19,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class DefaultCaromSyncTest {
 
@@ -67,6 +68,77 @@ class DefaultCaromSyncTest {
         val again = HubMessage(99, got.envelope.toJson())
         assertEquals(99L, mac.sync.process(listOf(again)))
         assertEquals(1, mac.received(MessageTypes.CLIPBOARD_SET).size)
+    }
+
+    @Test
+    fun `a handler failing with an io error is not acknowledged and is delivered again`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        phone.sync.send(MessageTypes.NOTIFICATION_POSTED, posted("before"))
+        phone.sync.send(MessageTypes.CLIPBOARD_SET, clipboard("hello"))
+        phone.sync.send(MessageTypes.NOTIFICATION_POSTED, posted("after"))
+        val handler = mac.handlers.getValue(MessageTypes.CLIPBOARD_SET)
+        handler.failWith = IOException("disk")
+
+        assertEquals(FetchResult.Failed(retryable = true), mac.sync.fetchMessages())
+        // Only the message before the failed one is acknowledged.
+        assertEquals(2, h.hub.pendingFor(mac.id))
+        assertEquals(listOf("before", "after"), mac.received(MessageTypes.NOTIFICATION_POSTED).map { it.payload.body.getValue("key").toString().trim('"') })
+
+        handler.failWith = null
+        assertEquals(FetchResult.Fetched(handled = 1, dropped = 1), mac.sync.fetchMessages())
+        assertEquals(0, h.hub.pendingFor(mac.id))
+        assertEquals(1, handler.received.size)
+        assertEquals(2, mac.received(MessageTypes.NOTIFICATION_POSTED).size)
+    }
+
+    @Test
+    fun `a handler that keeps failing transiently is given up after a few attempts`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        phone.sync.send(MessageTypes.CLIPBOARD_SET, clipboard("poison"))
+        mac.handlers.getValue(MessageTypes.CLIPBOARD_SET).failWith = IOException("disk")
+
+        assertEquals(FetchResult.Failed(retryable = true), mac.sync.fetchMessages())
+        assertEquals(FetchResult.Failed(retryable = true), mac.sync.fetchMessages())
+        assertEquals(FetchResult.Fetched(handled = 1, dropped = 0), mac.sync.fetchMessages())
+        assertEquals(0, h.hub.pendingFor(mac.id))
+    }
+
+    @Test
+    fun `a handler failing with a programming error is acknowledged at once`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        phone.sync.send(MessageTypes.CLIPBOARD_SET, clipboard("bad"))
+        mac.handlers.getValue(MessageTypes.CLIPBOARD_SET).failWith = IllegalStateException("bug")
+
+        assertEquals(FetchResult.Fetched(handled = 1, dropped = 0), mac.sync.fetchMessages())
+        assertEquals(0, h.hub.pendingFor(mac.id))
+    }
+
+    @Test
+    fun `a live message after one held back is not acknowledged past it`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        phone.sync.send(MessageTypes.CLIPBOARD_SET, clipboard("held"))
+        phone.sync.send(MessageTypes.NOTIFICATION_POSTED, posted("k"))
+        val pending = mac.rawClient().messages(10).messages
+        val handler = mac.handlers.getValue(MessageTypes.CLIPBOARD_SET)
+        handler.failWith = IOException("disk")
+
+        assertNull(mac.sync.process(listOf(pending[0])))
+        // Acking the later seq would also ack the held one.
+        assertNull(mac.sync.process(listOf(pending[1])))
+        assertEquals(1, mac.received(MessageTypes.NOTIFICATION_POSTED).size)
+
+        handler.failWith = null
+        assertEquals(FetchResult.Fetched(handled = 1, dropped = 1), mac.sync.fetchMessages())
+        assertEquals(0, h.hub.pendingFor(mac.id))
+        assertEquals(1, handler.received.size)
     }
 
     @Test

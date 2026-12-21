@@ -38,6 +38,7 @@ import com.mtajchert.carom.app.core.protocol.parseJsonOrNull
 import com.mtajchert.carom.app.core.security.SecretVault
 import com.mtajchert.carom.app.core.security.StoredGroupKey
 import com.mtajchert.carom.app.core.security.VaultContents
+import android.database.sqlite.SQLiteException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +47,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Wipes local, non-secret state (preferences, caches) after a revocation. */
 fun interface LocalStateWiper {
@@ -95,6 +98,15 @@ class DefaultCaromSync(
 
     /** Devices this device revoked in this process; their removal needs no notice here. */
     private val revokedHere = mutableSetOf<String>()
+
+    /** Retryable Hub failures so far; a change across a call means some request in it failed. */
+    private val retryableFailures = AtomicInteger()
+
+    /** Lowest seq that must be redelivered; nothing at or past it is acked until a fetch re-reads it. */
+    private var redeliverFrom: Long? = null
+
+    /** Handler attempts per msg_id that failed for a transient reason (IO, SQLite). */
+    private val handlerAttempts = mutableMapOf<String, Int>()
 
     /** Types this device handles; also its `caps`. Ordered like [MessageTypes.ALL] for stable records. */
     private val knownTypes: List<String> = handlers.map { it.type }.distinct().sortedBy { type ->
@@ -329,20 +341,27 @@ class DefaultCaromSync(
         statusFlow.value = ConnectionStatus.SYNCING
         var handled = 0
         var dropped = 0
+        // The Hub returns everything past its cursor, so a message held back earlier comes again.
+        redeliverFrom = null
         try {
             var pages = 0
+            var complete = true
             while (pages++ < MAX_FETCH_PAGES) {
                 val page = s.client.messages(HubClient.DEFAULT_FETCH_LIMIT)
                 if (page.messages.isEmpty()) break
                 val outcome = processLocked(page.messages)
                 handled += outcome.handled
                 dropped += outcome.dropped
-                // Every message was handled or dropped by a receiver rule, so all of them are acked.
+                // Messages up to maxSeq were handled or dropped by a receiver rule; later ones must come back.
                 outcome.maxSeq?.let { s.client.ack(it) }
+                if (redeliverFrom != null) {
+                    complete = false
+                    break
+                }
                 if (!page.more) break
             }
             finishFetch(s)
-            FetchResult.Fetched(handled, dropped)
+            if (complete) FetchResult.Fetched(handled, dropped) else FetchResult.Failed(retryable = true)
         } catch (e: HubException) {
             FetchResult.Failed(retryable = failed(e))
         }
@@ -373,25 +392,35 @@ class DefaultCaromSync(
 
     private suspend fun processLocked(messages: List<HubMessage>): ProcessOutcome {
         if (messages.isEmpty()) return ProcessOutcome(null, 0, 0)
-        val maxSeq = messages.maxOf { it.seq }
         if (session() == null) return ProcessOutcome(null, 0, 0) // not paired or refused: do not ack
         val sorted = messages.sortedBy { it.seq }
 
         val firstPass = sorted.map { it to receiveOne(it) }
-        var retried: List<Pair<HubMessage, Outcome<*, ReceiveError>>> = emptyList()
+        var retried: List<Pair<HubMessage, Outcome<*, ReceiveError>?>> = emptyList()
+        var refreshFailed = false
         val unknownSender = firstPass.filter { (_, r) -> r is Outcome.Err && r.error in REFRESH_FIRST }
         if (unknownSender.isNotEmpty()) {
             // SPEC §3.3 rule 4: refresh the directory and the keyring once, then re-check.
+            val failuresBefore = retryableFailures.get()
             session()?.let { s -> directoryLock.withLock { refreshDirectoryLocked(s, checkKeyring = true) } }
+            refreshFailed = retryableFailures.get() != failuresBefore
             retried = unknownSender.map { (m, _) -> m to receiveOne(m) }
         }
         val final = firstPass.map { (m, r) -> retried.firstOrNull { it.first === m } ?: (m to r) }
-        val handled = final.count { it.second is Outcome.Ok }
-        return ProcessOutcome(maxSeq, handled, final.size - handled)
+        // Not dropped for good when the refresh could not reach the Hub, or a handler failed transiently.
+        val retryFrom = final.firstOrNull { (_, r) -> r == null || (refreshFailed && r is Outcome.Err && r.error in REFRESH_FIRST) }
+            ?.first?.seq
+        if (retryFrom != null) redeliverFrom = minOf(redeliverFrom ?: Long.MAX_VALUE, retryFrom)
+        val ackable = redeliverFrom?.let { limit -> final.filter { it.first.seq < limit } } ?: final
+        val handled = ackable.count { it.second is Outcome.Ok }
+        return ProcessOutcome(ackable.maxOfOrNull { it.first.seq }, handled, ackable.size - handled)
     }
 
-    /** SPEC §3.3 for one message, then dispatch. Every failure is logged by code only. */
-    private suspend fun receiveOne(message: HubMessage): Outcome<*, ReceiveError> {
+    /**
+     * SPEC §3.3 for one message, then dispatch. Every failure is logged by code only. Returns null
+     * when the handler failed for a transient reason and the message must be redelivered.
+     */
+    private suspend fun receiveOne(message: HubMessage): Outcome<*, ReceiveError>? {
         val contents = vault.load()
         val identity = contents.identity ?: return Outcome.Err(ReceiveError.NOT_ADDRESSED)
         val trusted = directory.all().mapNotNull { e -> e.record?.let { e.id to B64.decode(it.signPub) } }.toMap()
@@ -416,13 +445,21 @@ class DefaultCaromSync(
             is Outcome.Ok -> {
                 val received = result.value
                 val handler = handlers.firstOrNull { it.type == received.payload.type }
+                val msgId = received.envelope.msgId
                 try {
                     handler?.handle(received)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    val attempts = (handlerAttempts[msgId] ?: 0) + 1
+                    if ((e is IOException || e is SQLiteException) && attempts < MAX_HANDLER_ATTEMPTS) {
+                        handlerAttempts[msgId] = attempts
+                        log.log("handler_retry", "${received.payload.type} ${e.javaClass.simpleName}")
+                        return null
+                    }
                     log.log("handler_failed", "${received.payload.type} ${e.javaClass.simpleName}")
                 }
+                handlerAttempts.remove(msgId)
                 seen.markSeen(received.envelope.msgId, clock.now())
                 if (received.payload.type == MessageTypes.CLIPBOARD_SET) syncState.setLastClipboardTs(received.payload.ts)
             }
@@ -566,14 +603,15 @@ class DefaultCaromSync(
         val lastUpdated = prev?.record?.updated
         val previousKv = trust.key.kv - 1
         val transitional = trust.previousKey != null && d.id in trust.boxedInCurrent
-        // On a rollback we keep what we already trust, if it is still trusted under the current key.
+        // On a rollback, or a record under a key we do not hold yet, we keep what we already trust,
+        // if it is still trusted under the current key.
         val keep: Pair<DeviceRecord, Long>? = prev?.record?.let { record ->
             prev.recordKv?.takeIf { it == trust.key.kv || (it == previousKv && transitional) }?.let { record to it }
         }
         val current = Records.open(raw, trust.key.key, trust.key.kv, lastUpdated)
         if (current is Outcome.Ok) return current.value.takeIf { it.id == d.id }?.let { it to trust.key.kv }
         val error = (current as Outcome.Err).error
-        if (error == OpenRecordError.ROLLBACK) return keep
+        if (error == OpenRecordError.ROLLBACK || error == OpenRecordError.UNKNOWN_KV) return keep
         if (error == OpenRecordError.OLD_KV && transitional) {
             when (val old = Records.open(raw, trust.previousKey!!, previousKv, lastUpdated)) {
                 is Outcome.Ok -> return old.value.takeIf { it.id == d.id }?.let { it to previousKv }
@@ -894,6 +932,8 @@ class DefaultCaromSync(
         syncState.clear()
         localStateWiper.wipe()
         revokedHere.clear()
+        redeliverFrom = null
+        handlerAttempts.clear()
         statusFlow.value = ConnectionStatus.NOT_SET_UP
         log.log("wiped", null)
     }
@@ -906,12 +946,14 @@ class DefaultCaromSync(
                 syncState.setRejected(true)
                 statusFlow.value = ConnectionStatus.REJECTED
             } else if (e.isRetryable) {
+                retryableFailures.incrementAndGet()
                 statusFlow.value = ConnectionStatus.OFFLINE
             }
             log.log("hub_error", "${e.status} ${e.code.code}")
             e.isRetryable
         }
         else -> {
+            retryableFailures.incrementAndGet()
             statusFlow.value = ConnectionStatus.OFFLINE
             log.log("hub_unreachable", e.javaClass.simpleName)
             true
@@ -922,6 +964,7 @@ class DefaultCaromSync(
         private const val FLUSH_BATCH = 50
         private const val MAX_FETCH_PAGES = 50
         private const val MAX_RESEALS = 3
+        private const val MAX_HANDLER_ATTEMPTS = 3
         private const val RETRY_BASE_MS = 15_000L
         private const val RETRY_MAX_MS = 30 * 60_000L
 

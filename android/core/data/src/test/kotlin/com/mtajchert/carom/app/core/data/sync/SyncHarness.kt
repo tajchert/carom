@@ -30,7 +30,11 @@ class TestClock(var nowMs: Long = 1_791_648_000_000L) : Clock {
 /** Records every message a device handled, per type. */
 class RecordingHandler(override val type: String) : IncomingMessageHandler {
     val received = mutableListOf<Received>()
+
+    /** When set, [handle] throws it instead of recording the message. */
+    var failWith: Exception? = null
     override suspend fun handle(message: Received) {
+        failWith?.let { throw it }
         received += message
     }
 }

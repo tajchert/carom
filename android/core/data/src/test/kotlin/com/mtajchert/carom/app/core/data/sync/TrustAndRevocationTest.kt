@@ -4,8 +4,10 @@ import com.mtajchert.carom.app.core.hub.HubErrorCode
 import com.mtajchert.carom.app.core.hub.HubException
 import com.mtajchert.carom.app.core.model.ConnectionStatus
 import com.mtajchert.carom.app.core.protocol.DeviceKind
+import com.mtajchert.carom.app.core.protocol.Envelopes
 import com.mtajchert.carom.app.core.protocol.MessageBodies
 import com.mtajchert.carom.app.core.protocol.MessageTypes
+import com.mtajchert.carom.app.core.protocol.Payload
 import com.mtajchert.carom.app.core.protocol.Protocol
 import com.mtajchert.carom.app.core.protocol.Records
 import com.mtajchert.carom.app.core.protocol.Rekey
@@ -55,7 +57,33 @@ class TrustAndRevocationTest {
     }
 
     @Test
-    fun `a message that still fails after the refresh is dropped and acknowledged`() = runTest {
+    fun `a message that still fails after a successful refresh is dropped and acknowledged`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        // Sealed under a kv nobody published: the refresh succeeds and the kv stays unknown.
+        val identity = phone.vault.load().identity!!
+        phone.rawClient().postMessage(
+            Envelopes.seal(
+                msgId = "01900000-0000-7000-8000-000000000001",
+                from = identity.deviceId,
+                to = listOf(mac.id),
+                collapse = null,
+                ttlS = 3600,
+                plaintext = Payload(MessageTypes.CLIPBOARD_SET, h.clock.now(), clipboard("x")).encode(),
+                groupKey = ByteArray(32) { 7 },
+                kv = 99,
+                signSk = identity.signSk,
+            ),
+        )
+        val mark = h.hub.requests.size
+        assertEquals(FetchResult.Fetched(handled = 0, dropped = 1), mac.sync.fetchMessages())
+        assertEquals(0, h.hub.pendingFor(mac.id))
+        assertEquals(1, h.hub.requests.drop(mark).count { it == "GET /v1/devices" })
+    }
+
+    @Test
+    fun `a message whose refresh could not reach the hub is not acknowledged`() = runTest {
         val h = SyncHarness(this)
         val phone = h.setUp()
         val mac = h.join(phone, "Mac")
@@ -63,10 +91,26 @@ class TrustAndRevocationTest {
         // The mac's directory refresh fails, so the sender stays unknown after the one retry.
         mac.directory.clear()
         h.hub.failures["GET /v1/devices"] = FakeHub.networkFailure()
-        val mark = h.hub.requests.size
-        assertEquals(FetchResult.Fetched(handled = 0, dropped = 1), mac.sync.fetchMessages())
+        assertEquals(FetchResult.Failed(retryable = true), mac.sync.fetchMessages())
+        assertEquals(1, h.hub.pendingFor(mac.id))
+
+        // Back online: the message is delivered.
+        assertEquals(FetchResult.Fetched(handled = 1, dropped = 0), mac.sync.fetchMessages())
         assertEquals(0, h.hub.pendingFor(mac.id))
-        assertEquals(1, h.hub.requests.drop(mark).count { it == "GET /v1/devices" })
+        assertEquals("x", mac.received(MessageTypes.CLIPBOARD_SET).single().payload.body["text"].toString().trim('"'))
+    }
+
+    @Test
+    fun `a message whose keyring check could not reach the hub is not acknowledged`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        assertTrue(phone.sync.rekey() is RekeyResult.Rekeyed)
+        phone.sync.send(MessageTypes.CLIPBOARD_SET, clipboard("new key"))
+        h.hub.failures["GET /v1/keyring"] = FakeHub.networkFailure()
+        assertEquals(FetchResult.Failed(retryable = true), mac.sync.fetchMessages())
+        assertEquals(1, h.hub.pendingFor(mac.id))
+        assertEquals(FetchResult.Fetched(handled = 1, dropped = 0), mac.sync.fetchMessages())
     }
 
     // -------------------------------------------------------------------------
