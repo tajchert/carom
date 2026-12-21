@@ -64,7 +64,8 @@ protocol SyncService: AnyObject, Sendable {
     /// Downloads, decrypts and verifies one image blob; nil on any failure. Never throws.
     func fetchBlob(_ ref: BlobRef) async -> Data?
     func revoke(deviceId: String) async throws
-    func wipe() async
+    /// Returns false when the keys could not be deleted from the Keychain.
+    @discardableResult func wipe() async -> Bool
 }
 
 extension SyncEngine: SyncService {

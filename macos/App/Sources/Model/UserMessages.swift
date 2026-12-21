@@ -16,6 +16,7 @@ enum UserMessages {
     static let noQRInImage = "No Carom QR code was found in that image."
     static let keysStillUnavailable = "Carom still can't read its keys. Make sure your Mac is unlocked and allow Carom access to its Keychain items."
     static let keysResetFailed = "Carom couldn't remove its keys. Unlock your Mac and try again."
+    static let keysDeleteRefused = "The Keychain refused to delete Carom's keys. Unlock your Mac and try again, or delete the items named \"com.mtajchert.carom.mac.secrets\" in Keychain Access, then choose Reset."
     static func keysUnavailable(_ problem: StoredIdentityProblem) -> String {
         switch problem {
         case .keysUnreadable:

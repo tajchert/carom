@@ -42,5 +42,5 @@ final class InertSyncService: SyncService {
     func realtimeStates() -> AsyncStream<RealtimeState> { AsyncStream { $0.yield(.offline) } }
     func fetchBlob(_ ref: BlobRef) async -> Data? { nil }
     func revoke(deviceId: String) async throws {}
-    func wipe() async {}
+    func wipe() async -> Bool { true }
 }

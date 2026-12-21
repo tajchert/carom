@@ -107,6 +107,9 @@ final class AppModel {
         var autoApprove = false
         /// Debug builds only (`-caromEventLog`): receives event names and message types.
         var trace: (@MainActor (String) -> Void)?
+        /// Automatic retries of a refused Keychain read at launch, before the window asks the
+        /// user. Unlock, wake and activation retry as well while the keys can't be read.
+        var keyRetryDelays: [Duration] = [.seconds(1), .seconds(3), .seconds(10)]
         /// Card fade, "Phone is asleep" delay and visible stacks.
         var notifications = NotificationCoordinator.Options()
         /// Where decrypted images are cached. Every `Options()` gets a folder of its own, so
@@ -182,6 +185,8 @@ final class AppModel {
     @ObservationIgnored private var terminationObserver: NSObjectProtocol?
     @ObservationIgnored private var outboxTask: Task<Void, Never>?
     @ObservationIgnored private var unreachableTask: Task<Void, Never>?
+    @ObservationIgnored private var keyRetryTask: Task<Void, Never>?
+    @ObservationIgnored private var keyRetryObservers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var pairingTask: Task<Void, Never>?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     @ObservationIgnored private var suppressCopiesUntil = Date.distantPast
@@ -310,7 +315,7 @@ final class AppModel {
         trace("notifications allowed=\(notificationsAllowed.map { String($0) } ?? "undecided")")
         if let problem {
             phase = .keysUnavailable(problem)
-            request(.onboarding)
+            if problem == .keysUnreadable { retryKeysInBackground() } else { request(.onboarding) }
         } else {
             await enterLoadedPhase()
         }
@@ -332,6 +337,7 @@ final class AppModel {
     }
 
     private func enterLoadedPhase() async {
+        endKeyRetry()
         await reloadState(loadPreferences: true)
         if await sync.isConfigured, preferences.onboardingComplete {
             await goReady()
@@ -339,6 +345,61 @@ final class AppModel {
             phase = .onboarding
             request(.onboarding)
         }
+    }
+
+    /// A locked keychain or a slow unlock often refuses the first read: try again a few times and
+    /// on unlock, wake and activation, and open the window only once the backoff has run out.
+    private func retryKeysInBackground() {
+        if options.systemHooks {
+            let workspace = NSWorkspace.shared.notificationCenter
+            let triggers: [(NotificationCenter, Notification.Name)] = [
+                (workspace, NSWorkspace.didWakeNotification),
+                (workspace, NSWorkspace.sessionDidBecomeActiveNotification),
+                (NotificationCenter.default, NSApplication.didBecomeActiveNotification),
+                (DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsUnlocked")),
+            ]
+            for (center, name) in triggers {
+                let o = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.keysMayBeReadable() }
+                }
+                keyRetryObservers.append((center, o))
+            }
+        }
+        let delays = options.keyRetryDelays
+        keyRetryTask = Task { [weak self] in
+            for delay in delays {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                if await self.retryKeysQuietly() { return }
+            }
+            guard !Task.isCancelled, let self, case .keysUnavailable = self.phase else { return }
+            self.request(.onboarding)
+        }
+    }
+
+    /// An unlock, wake or activation while the keys can't be read.
+    func keysMayBeReadable() {
+        guard case .keysUnavailable(.keysUnreadable) = phase else { return }
+        Task { await retryKeysQuietly() }
+    }
+
+    /// Returns whether the keys are readable now (or no longer needed).
+    @discardableResult
+    private func retryKeysQuietly() async -> Bool {
+        guard case .keysUnavailable = phase else { return true }
+        let problem = await loadStored()
+        guard case .keysUnavailable = phase else { return true }
+        guard problem == nil else { return false }
+        keysMessage = nil
+        await enterLoadedPhase()
+        return true
+    }
+
+    private func endKeyRetry() {
+        keyRetryTask?.cancel()
+        keyRetryTask = nil
+        for (center, o) in keyRetryObservers { center.removeObserver(o) }
+        keyRetryObservers = []
     }
 
     /// "Try Again" after the Keychain refused (for example once the user chose Always Allow).
@@ -357,11 +418,11 @@ final class AppModel {
     /// or paired again, and the old entry stays on the Hub until removed from another device.
     func resetUnreadableKeys() async {
         guard case .keysUnavailable = phase else { return }
-        await sync.wipe()
+        let keysRemoved = await sync.wipe()
         resetLocalState()
         if let problem = await loadStored() {
             phase = .keysUnavailable(problem)
-            keysMessage = UserMessages.keysResetFailed
+            keysMessage = keysRemoved ? UserMessages.keysResetFailed : UserMessages.keysDeleteRefused
         } else {
             keysMessage = nil
             await enterLoadedPhase()
@@ -1055,6 +1116,7 @@ final class AppModel {
 
     /// Called when the app quits: releases the global hotkey and stops the watcher and socket.
     func shutdown() {
+        endKeyRetry()
         codeClearTask?.cancel()
         if let count = codeClearCount { _ = clipboard.clear(ifChangeCount: count) }
         hotkey.unregister()

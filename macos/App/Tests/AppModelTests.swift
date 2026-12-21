@@ -270,6 +270,27 @@ struct AppModelTests {
         #expect(await h.sync.wiped == false)
     }
 
+    @Test func refusedKeysAreRetriedBeforeTheWindowOpens() async throws {
+        let h = Harness(keyRetryDelays: [.milliseconds(20), .milliseconds(20)])
+        await h.sync.set(loadProblem: .keysUnreadable)
+        await h.start()
+        #expect(h.model.phase == .keysUnavailable(.keysUnreadable))
+        #expect(h.model.windowRequest == nil)
+        // The keychain unlocks before the backoff runs out: no window at all.
+        await h.sync.set(loadProblem: nil)
+        h.model.keysMayBeReadable()
+        await settle()
+        #expect(h.model.phase == .ready)
+        #expect(h.model.windowRequest == nil)
+
+        let locked = Harness(keyRetryDelays: [.milliseconds(10), .milliseconds(10)])
+        await locked.sync.set(loadProblem: .keysUnreadable)
+        await locked.start()
+        for _ in 0..<200 where locked.model.windowRequest == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(locked.model.windowRequest?.window == .onboarding)
+        #expect(locked.model.phase == .keysUnavailable(.keysUnreadable))
+    }
+
     @Test func resetAfterUnreadableKeysWipesAndStartsOnboarding() async {
         let h = Harness()
         await h.sync.set(loadProblem: .stateUnreadable)
@@ -277,7 +298,7 @@ struct AppModelTests {
         await h.start()
         await h.model.resetUnreadableKeys()
         #expect(h.model.phase == .keysUnavailable(.stateUnreadable))
-        #expect(h.model.keysMessage == UserMessages.keysResetFailed)
+        #expect(h.model.keysMessage == UserMessages.keysDeleteRefused)
 
         await h.sync.set(wipeClearsProblem: true)
         await h.model.resetUnreadableKeys()

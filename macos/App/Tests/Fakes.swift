@@ -134,12 +134,13 @@ actor FakeSync: SyncService {
         return blobs[ref.id]
     }
     func revoke(deviceId: String) async throws { revoked.append(deviceId) }
-    func wipe() async {
+    func wipe() async -> Bool {
         wiped = true
         if wipeClearsProblem { loadProblem = nil }
         isConfigured = false
         deviceId = nil
         settings = [:]
+        return wipeClearsProblem
     }
 }
 
@@ -278,7 +279,8 @@ struct Harness {
     let clock: TestClock
 
     init(directory: [DirectoryEntry] = [entry(record(phoneA, "Pixel", kind: .phone))],
-         access: PasteboardAccess = .alwaysAllow, onboarded: Bool = true, configured: Bool = true) {
+         access: PasteboardAccess = .alwaysAllow, onboarded: Bool = true, configured: Bool = true,
+         keyRetryDelays: [Duration] = []) {
         var prefs = Preferences()
         prefs.onboardingComplete = onboarded
         var settings: [String: JSON] = [:]
@@ -295,6 +297,7 @@ struct Harness {
         options.codeClearDelay = .milliseconds(40)
         options.lateSummaryDelay = .milliseconds(30)
         options.now = { clock.now }
+        options.keyRetryDelays = keyRetryDelays
         model = AppModel(sync: sync,
                          desktop: DesktopServices(presenter: presenter, clipboard: clipboard, hotkey: hotkey,
                                                   loginItem: loginItem, panel: panel, focus: focus,

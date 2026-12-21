@@ -1033,7 +1033,9 @@ public actor SyncEngine {
     }
 
     /// Erases keys and local state (used on revoke and for "reset this Mac").
-    public func wipe() async {
+    /// Returns false when the Keychain items could not be deleted (the state is wiped anyway).
+    @discardableResult
+    public func wipe() async -> Bool {
         realtime.stopped()
         let ws = socket
         socket = nil
@@ -1042,13 +1044,21 @@ public actor SyncEngine {
         if let ws { await ws.stop() }
         cancelPendingPersist()
         stateDirty = false
-        try? vault.wipe()
+        let keysRemoved: Bool
+        do {
+            try vault.wipe()
+            keysRemoved = true
+        } catch {
+            log.error("keys not removed")
+            keysRemoved = false
+        }
         try? stateStore.wipe()
         secrets = nil
         replaceState(SyncState())
         offers = [:]
         pendingJoin = nil
         echo = EchoSuppressor()
+        return keysRemoved
     }
 
     // MARK: - Helpers
