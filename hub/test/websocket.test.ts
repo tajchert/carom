@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { MAX_SOCKETS_PER_DEVICE } from "../src/sockets";
-import { call, connect, fillQueue, hubSql, pairDevice, roundTrip, send, setupFirstDevice, wipeHub, type Json } from "./helpers";
+import { runInDurableObject } from "cloudflare:test";
+import type { Hub } from "../src/hub";
+import { MAX_SOCKETS_PER_DEVICE, deviceOf } from "../src/sockets";
+import { call, connect, hubStub, fillQueue, hubSql, pairDevice, roundTrip, send, setupFirstDevice, wipeHub, type Json } from "./helpers";
 
 beforeEach(wipeHub);
 
@@ -131,6 +133,17 @@ describe("WebSocket", () => {
     for (const socket of sockets.slice(2)) expect((await socket.next()).seq).toBe(live.seq);
     // Another device's socket is untouched.
     await roundTrip(other);
+  });
+
+  it("finds a socket's device whatever the order of its tags", async () => {
+    const ids = await runInDurableObject(hubStub(), (_hub: Hub, state) => {
+      const pair = new WebSocketPair();
+      state.acceptWebSocket(pair[1], ["opened:1", "dev_x"]);
+      const id = deviceOf(state, pair[1]);
+      pair[1].close(1000, "done");
+      return id;
+    });
+    expect(ids).toBe("dev_x");
   });
 
   it("closes every socket with revoked on reset", async () => {

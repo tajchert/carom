@@ -18,14 +18,18 @@ export const SUPERSEDED_CLOSE_CODE = 1000;
 
 const OPENED_TAG = "opened:";
 
-/** Tags for a new socket: the device id first (see deviceOf), then when it was opened. */
+/** Tags for a new socket: its device id and when it was opened. */
 export function socketTags(deviceId: string, now: number): string[] {
   return [deviceId, `${OPENED_TAG}${now}`];
 }
 
 /** Closes all but the newest MAX_SOCKETS_PER_DEVICE open sockets of a device, keeping `newest`. */
 export function closeOldSockets(ctx: DurableObjectState, deviceId: string, newest: WebSocket): void {
-  const opened = (ws: WebSocket) => (ws === newest ? Infinity : Number(ctx.getTags(ws)[1]?.slice(OPENED_TAG.length) ?? 0));
+  const opened = (ws: WebSocket) => {
+    if (ws === newest) return Infinity;
+    const tag = ctx.getTags(ws).find((t) => t.startsWith(OPENED_TAG));
+    return tag === undefined ? 0 : Number(tag.slice(OPENED_TAG.length));
+  };
   const open = ctx.getWebSockets(deviceId).filter((ws) => ws.readyState === WebSocket.OPEN);
   if (open.length <= MAX_SOCKETS_PER_DEVICE) return;
   open.sort((x, y) => opened(y) - opened(x));
@@ -108,5 +112,5 @@ export function closeRevoked(ws: WebSocket): void {
 }
 
 export function deviceOf(ctx: DurableObjectState, ws: WebSocket): string | undefined {
-  return ctx.getTags(ws)[0];
+  return ctx.getTags(ws).find((t) => !t.startsWith(OPENED_TAG));
 }
