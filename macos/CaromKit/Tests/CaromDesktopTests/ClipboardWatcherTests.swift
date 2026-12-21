@@ -8,9 +8,10 @@ import Testing
     let pb = NSPasteboard(name: NSPasteboard.Name("app.carom.tests.\(UUID().uuidString)"))
 
     final class Sink { var items: [ClipboardItem] = [] }
+    final class Session { var locked = false }
 
-    func make() -> (ClipboardWatcher, Sink) {
-        let w = ClipboardWatcher(pasteboard: pb)
+    func make(session: Session = Session()) -> (ClipboardWatcher, Sink) {
+        let w = ClipboardWatcher(pasteboard: pb, screenIsLocked: { session.locked })
         let sink = Sink()
         w.onCopy = { sink.items.append($0) }
         w.start()
@@ -49,6 +50,21 @@ import Testing
         #expect(!w.isPolling)
         center.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
         #expect(w.isPolling)
+    }
+
+    @Test func lockStateIsReadAgainOnStartWakeAndSessionActive() {
+        let session = Session()
+        session.locked = true
+        let (w, _) = make(session: session)
+        defer { w.stop() }
+        #expect(!w.isPolling)
+        let center = NSWorkspace.shared.notificationCenter  // in-process only
+        session.locked = false
+        center.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
+        #expect(w.isPolling)
+        session.locked = true
+        center.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: NSWorkspace.shared)
+        #expect(!w.isPolling)
     }
 
     @Test func reportsPlainCopy() {

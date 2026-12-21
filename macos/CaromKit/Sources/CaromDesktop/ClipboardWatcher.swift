@@ -23,7 +23,8 @@ public enum PasteboardAccess: Sendable {
 
 /// Watches the pasteboard by polling `changeCount` (no notification exists for it). Polling
 /// pauses while the screen is locked or the Mac sleeps; a copy made just before is reported on
-/// the first poll after.
+/// the first poll after. The lock state is read again from the session on start, on wake and
+/// when the session becomes active, in case a lock notification was missed.
 ///
 /// Content is never logged. The poll reads text only when access is known not to prompt.
 @MainActor
@@ -48,11 +49,23 @@ public final class ClipboardWatcher {
     private var running = false
     private(set) var paused: Set<PauseReason> = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var lockObserver: ScreenLockObserver?
+    private let screenIsLocked: @MainActor () -> Bool
 
-    public init(pasteboard: NSPasteboard = .general, interval: TimeInterval = 1) {
+    public convenience init(pasteboard: NSPasteboard = .general, interval: TimeInterval = 1) {
+        self.init(pasteboard: pasteboard, interval: interval, screenIsLocked: Self.sessionScreenIsLocked)
+    }
+
+    init(pasteboard: NSPasteboard, interval: TimeInterval = 1, screenIsLocked: @escaping @MainActor () -> Bool) {
         self.pasteboard = pasteboard
         self.interval = interval
         self.lastChangeCount = pasteboard.changeCount
+        self.screenIsLocked = screenIsLocked
+    }
+
+    static func sessionScreenIsLocked() -> Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return session["CGSSessionScreenIsLocked"] as? Bool ?? false
     }
 
     /// Whether the poll timer is scheduled now.
@@ -75,13 +88,15 @@ public final class ClipboardWatcher {
         lastChangeCount = pasteboard.changeCount
         running = true
         observe()
-        updateTimer()
+        rereadLockState()
     }
 
     public func stop() {
         running = false
         for (center, o) in observers { center.removeObserver(o) }
         observers = []
+        if let lockObserver { DistributedNotificationCenter.default().removeObserver(lockObserver) }
+        lockObserver = nil
         paused = []
         updateTimer()
     }
@@ -107,21 +122,35 @@ public final class ClipboardWatcher {
         timer = t
     }
 
+    private func rereadLockState() { setPaused(.locked, screenIsLocked()) }
+
     private func observe() {
         let workspace = NSWorkspace.shared.notificationCenter
-        let distributed = DistributedNotificationCenter.default()
-        let pairs: [(NotificationCenter, Notification.Name, PauseReason, Bool)] = [
-            (workspace, NSWorkspace.willSleepNotification, .asleep, true),
-            (workspace, NSWorkspace.didWakeNotification, .asleep, false),
-            (distributed, Notification.Name("com.apple.screenIsLocked"), .locked, true),
-            (distributed, Notification.Name("com.apple.screenIsUnlocked"), .locked, false),
+        let pairs: [(Notification.Name, @MainActor (ClipboardWatcher) -> Void)] = [
+            (NSWorkspace.willSleepNotification, { $0.setPaused(.asleep, true) }),
+            (NSWorkspace.didWakeNotification, {
+                $0.setPaused(.asleep, false)
+                $0.rereadLockState()
+            }),
+            (NSWorkspace.sessionDidBecomeActiveNotification, { $0.rereadLockState() }),
         ]
-        for (center, name, reason, on) in pairs {
-            let o = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.setPaused(reason, on) }
+        for (name, action) in pairs {
+            let o = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self { action(self) } }
             }
-            observers.append((center, o))
+            observers.append((workspace, o))
         }
+        // Delivered even while the app is in the background and its distributed notifications
+        // would otherwise be held back.
+        let lock = ScreenLockObserver { [weak self] locked in self?.setPaused(.locked, locked) }
+        let distributed = DistributedNotificationCenter.default()
+        distributed.addObserver(lock, selector: #selector(ScreenLockObserver.locked(_:)),
+                                name: Notification.Name("com.apple.screenIsLocked"), object: nil,
+                                suspensionBehavior: .deliverImmediately)
+        distributed.addObserver(lock, selector: #selector(ScreenLockObserver.unlocked(_:)),
+                                name: Notification.Name("com.apple.screenIsUnlocked"), object: nil,
+                                suspensionBehavior: .deliverImmediately)
+        lockObserver = lock
     }
 
     /// Writes text and marks it as ours so the watcher does not send it back.
@@ -191,5 +220,21 @@ public final class ClipboardWatcher {
 
     private static func isSendable(_ text: String) -> Bool {
         !text.isEmpty && text.utf8.count <= maxBytes
+    }
+}
+
+/// Target for the selector-based observer `suspensionBehavior` needs. Hands the change to the
+/// main actor in arrival order.
+private final class ScreenLockObserver: NSObject, Sendable {
+    private let onChange: @Sendable @MainActor (Bool) -> Void
+
+    init(_ onChange: @escaping @Sendable @MainActor (Bool) -> Void) { self.onChange = onChange }
+
+    @objc func locked(_ notification: Notification) { deliver(true) }
+    @objc func unlocked(_ notification: Notification) { deliver(false) }
+
+    private func deliver(_ locked: Bool) {
+        let onChange = onChange
+        DispatchQueue.main.async { MainActor.assumeIsolated { onChange(locked) } }
     }
 }
