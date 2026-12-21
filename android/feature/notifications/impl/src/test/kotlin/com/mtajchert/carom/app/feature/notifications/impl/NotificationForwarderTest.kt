@@ -12,7 +12,9 @@ import com.mtajchert.carom.app.core.testing.repository.FakeUserPreferencesReposi
 import com.mtajchert.carom.app.core.testing.sync.FakeCaromSync
 import com.mtajchert.carom.app.core.testing.sync.FakeSyncWorkScheduler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -98,7 +100,7 @@ class NotificationForwarderTest {
     @Test
     fun `forwards a notification and records the app on first sight`() = runTest {
         val f = forwarder()
-        f.onPosted { snapshot() }
+        f.onPosted("k1") { snapshot() }
         runCurrent()
         assertEquals(emptyList<String>(), logged)
         assertEquals(listOf(MessageTypes.NOTIFICATION_POSTED), sentTypes)
@@ -130,7 +132,7 @@ class NotificationForwarderTest {
     @Test
     fun `live posts carry no resync flag and keep collapsing`() = runTest {
         val f = forwarder()
-        f.onPosted { snapshot() }
+        f.onPosted("k1") { snapshot() }
         runCurrent()
         assertTrue("resync" !in fake.sent.single().body)
         assertEquals(true, fake.sent.single().collapse)
@@ -153,7 +155,7 @@ class NotificationForwarderTest {
         apps.recordSeen("com.off", "Off", 0)
         apps.setMode("com.off", AppForwardingMode.OFF)
         val f = forwarder()
-        f.onPosted { snapshot(key = "live") }
+        f.onPosted("live") { snapshot(key = "live") }
         f.resync("dev_mac") {
             listOf(snapshot(key = "a"), snapshot(key = "b", pkg = "com.off"), snapshot(key = "c").copy(importance = 1))
         }
@@ -164,7 +166,7 @@ class NotificationForwarderTest {
     @Test
     fun `resync sends keys that were already forwarded again and caps at fifty`() = runTest {
         val f = forwarder()
-        f.onPosted { snapshot(key = "k0") }
+        f.onPosted("k0") { snapshot(key = "k0") }
         runCurrent()
         f.resync("dev_mac") { (0 until 60).map { snapshot(key = "k$it") } }
         runCurrent()
@@ -204,11 +206,11 @@ class NotificationForwarderTest {
     @Test
     fun `structurally filtered notifications are neither sent nor recorded`() = runTest {
         val f = forwarder()
-        f.onPosted { snapshot(pkg = "com.mtajchert.carom.app") }
-        f.onPosted { snapshot().copy(importance = 1) }
-        f.onPosted { snapshot().copy(localOnly = true) }
-        f.onPosted { snapshot().copy(groupSummary = true, autogroupSummary = true) }
-        f.onPosted { null } // unreadable
+        f.onPosted("a") { snapshot(key = "a", pkg = "com.mtajchert.carom.app") }
+        f.onPosted("b") { snapshot(key = "b").copy(importance = 1) }
+        f.onPosted("c") { snapshot(key = "c").copy(localOnly = true) }
+        f.onPosted("d") { snapshot(key = "d").copy(groupSummary = true, autogroupSummary = true) }
+        f.onPosted("e") { null } // unreadable
         runCurrent()
         assertTrue(fake.sent.isEmpty())
         assertTrue(apps.settings.isEmpty())
@@ -217,8 +219,8 @@ class NotificationForwarderTest {
     @Test
     fun `silent channels and app group summaries are forwarded`() = runTest {
         val f = forwarder()
-        f.onPosted { snapshot(key = "silent").copy(importance = 2) }
-        f.onPosted { snapshot(key = "summary").copy(groupSummary = true) }
+        f.onPosted("silent") { snapshot(key = "silent").copy(importance = 2) }
+        f.onPosted("summary") { snapshot(key = "summary").copy(groupSummary = true) }
         runCurrent()
         assertEquals(2, fake.sent.size)
     }
@@ -226,13 +228,13 @@ class NotificationForwarderTest {
     @Test
     fun `an ongoing notification is recorded but forwarded only when the app setting allows it`() = runTest {
         val f = forwarder()
-        f.onPosted { snapshot().copy(ongoing = true) }
+        f.onPosted("k1") { snapshot().copy(ongoing = true) }
         runCurrent()
         assertTrue(fake.sent.isEmpty())
         assertTrue("com.chat" in apps.settings)
 
         apps.setForwardOngoing("com.chat", true)
-        f.onPosted { snapshot(key = "k2").copy(ongoing = true) }
+        f.onPosted("k2") { snapshot(key = "k2").copy(ongoing = true) }
         runCurrent()
         assertEquals(1, fake.sent.size)
     }
@@ -240,15 +242,15 @@ class NotificationForwarderTest {
     @Test
     fun `ongoing notifications pass for Live Updates, progress and calls`() = runTest {
         val f = forwarder()
-        f.onPosted { snapshot(key = "live").copy(ongoing = true, promoted = true) }
-        f.onPosted { snapshot(key = "dl").copy(ongoing = true, rich = RichContent(progress = SnapProgress(1, 10, false))) }
-        f.onPosted {
+        f.onPosted("live") { snapshot(key = "live").copy(ongoing = true, promoted = true) }
+        f.onPosted("dl") { snapshot(key = "dl").copy(ongoing = true, rich = RichContent(progress = SnapProgress(1, 10, false))) }
+        f.onPosted("call") {
             snapshot(key = "call").copy(
                 ongoing = true,
                 rich = RichContent(template = RichContent.TEMPLATE_CALL, call = SnapCall(type = "incoming")),
             )
         }
-        f.onPosted { snapshot(key = "fgs").copy(ongoing = true, foregroundService = true) }
+        f.onPosted("fgs") { snapshot(key = "fgs").copy(ongoing = true, foregroundService = true) }
         runCurrent()
         assertEquals(setOf("live", "dl", "call"), fake.sent.map { it.body["key"]!!.jsonPrimitive.content }.toSet())
     }
@@ -257,18 +259,18 @@ class NotificationForwarderTest {
     fun `pause and only-when-locked stop forwarding but still record the app`() = runTest {
         val f = forwarder()
         prefs.setPreferences(UserPreferences(forwardingPaused = true))
-        f.onPosted { snapshot() }
+        f.onPosted("k1") { snapshot() }
         runCurrent()
         assertTrue(fake.sent.isEmpty())
         assertTrue("com.chat" in apps.settings)
 
         prefs.setPreferences(UserPreferences(forwardOnlyWhenLocked = true))
-        f.onPosted { snapshot(key = "k2") }
+        f.onPosted("k2") { snapshot(key = "k2") }
         runCurrent()
         assertTrue(fake.sent.isEmpty())
 
         locked = true
-        f.onPosted { snapshot(key = "k3") }
+        f.onPosted("k3") { snapshot(key = "k3") }
         runCurrent()
         assertEquals(1, fake.sent.size)
     }
@@ -278,9 +280,9 @@ class NotificationForwarderTest {
         val f = forwarder()
         apps.setMode("com.off", AppForwardingMode.OFF)
         apps.setMode("com.hide", AppForwardingMode.HIDE_CONTENT)
-        f.onPosted { snapshot(key = "a", pkg = "com.off") }
-        f.onPosted { snapshot(key = "b", pkg = "com.hide", text = "secret") }
-        f.onPosted { snapshot(key = "c", pkg = "com.android.systemui") }
+        f.onPosted("a") { snapshot(key = "a", pkg = "com.off") }
+        f.onPosted("b") { snapshot(key = "b", pkg = "com.hide", text = "secret") }
+        f.onPosted("c") { snapshot(key = "c", pkg = "com.android.systemui") }
         runCurrent()
         assertEquals(1, fake.sent.size)
         val body = MessageBodies.fromJson(MessageBodies.NotificationPosted.serializer(), fake.sent.single().body)!!
@@ -306,7 +308,7 @@ class NotificationForwarderTest {
         )
         apps.setMode("com.hide", AppForwardingMode.HIDE_CONTENT)
         val source = ImageSource.FromApp("com.hide", null)
-        f.onPosted {
+        f.onPosted("k1") {
             snapshot(pkg = "com.hide", text = "secret").copy(
                 rich = RichContent(actions = listOf(MessageBodies.Action(index = 0, title = "Reply"))),
                 imageSources = mapOf(ImageSlot.AppIcon to source, ImageSlot.LargeIcon to source, ImageSlot.Picture to source),
@@ -326,7 +328,7 @@ class NotificationForwarderTest {
             images = encodeAll,
             uploader = BlobUploader { mapOf(ImageSlot.LargeIcon to blobRef("large-id")) },
         )
-        f.onPosted { withImage("hi") }
+        f.onPosted("k1") { withImage("hi") }
         runCurrent()
         assertEquals(blobRef("large-id").id, fake.sent.single().body["large_icon"]!!.jsonObject["id"]!!.jsonPrimitive.content)
     }
@@ -337,7 +339,7 @@ class NotificationForwarderTest {
             images = encodeAll,
             uploader = BlobUploader { mapOf(ImageSlot.AppIcon to blobRef("app"), ImageSlot.LargeIcon to blobRef("large")) },
         )
-        f.onPosted {
+        f.onPosted("k1") {
             snapshot(text = "secret text").copy(
                 subText = "Work",
                 category = "msg",
@@ -365,7 +367,7 @@ class NotificationForwarderTest {
     @Test
     fun `a valid rich body passes the pre-send check unchanged`() = runTest {
         val f = forwarder()
-        f.onPosted {
+        f.onPosted("k1") {
             snapshot().copy(
                 rich = RichContent(
                     template = RichContent.TEMPLATE_PROGRESS,
@@ -382,7 +384,7 @@ class NotificationForwarderTest {
     @Test
     fun `a failed upload still sends the notification without the image`() = runTest {
         val f = forwarder(images = encodeAll, uploader = BlobUploader { emptyMap() })
-        f.onPosted { withImage("hi") }
+        f.onPosted("k1") { withImage("hi") }
         runCurrent()
         assertEquals(1, fake.sent.size)
         assertTrue("large_icon" !in fake.sent.single().body)
@@ -391,14 +393,14 @@ class NotificationForwarderTest {
     @Test
     fun `updates are throttled to one per 1_5 seconds per key and the newest wins`() = runTest {
         val f = forwarder()
-        f.onPosted { snapshot(text = "1") }
+        f.onPosted("k1") { snapshot(text = "1") }
         runCurrent()
         advanceTimeBy(500)
-        f.onPosted { snapshot(text = "2") }
-        f.onPosted { snapshot(key = "other", text = "x") }
+        f.onPosted("k1") { snapshot(text = "2") }
+        f.onPosted("other") { snapshot(key = "other", text = "x") }
         runCurrent()
         advanceTimeBy(500)
-        f.onPosted { snapshot(text = "3") }
+        f.onPosted("k1") { snapshot(text = "3") }
         runCurrent()
         assertEquals(listOf("1", "x"), fake.sent.indices.map { postedText(it) })
 
@@ -418,14 +420,14 @@ class NotificationForwarderTest {
     @Test
     fun `an unchanged update is dropped, a changed one is sent`() = runTest {
         val f = forwarder()
-        f.onPosted { snapshot(text = "1") }
+        f.onPosted("k1") { snapshot(text = "1") }
         runCurrent()
         advanceTimeBy(2_000)
-        f.onPosted { snapshot(text = "1").copy(postedAt = 99) } // the system re-posted the same content
+        f.onPosted("k1") { snapshot(text = "1").copy(postedAt = 99) } // the system re-posted the same content
         runCurrent()
         assertEquals(1, fake.sent.size)
 
-        f.onPosted { snapshot(text = "2") }
+        f.onPosted("k1") { snapshot(text = "2") }
         runCurrent()
         assertEquals(listOf("1", "2"), fake.sent.indices.map { postedText(it) })
     }
@@ -434,11 +436,11 @@ class NotificationForwarderTest {
     fun `a dropped send does not make an identical update look like a duplicate`() = runTest {
         val f = forwarder()
         fake.nextSendResult = SendResult.NoRecipients
-        f.onPosted { snapshot(text = "1") }
+        f.onPosted("k1") { snapshot(text = "1") }
         runCurrent()
         advanceTimeBy(2_000)
         fake.nextSendResult = SendResult.Sent("01a1268a-e800-7000-8000-000000000000")
-        f.onPosted { snapshot(text = "1") }
+        f.onPosted("k1") { snapshot(text = "1") }
         runCurrent()
         assertEquals(2, fake.sent.size)
     }
@@ -450,15 +452,15 @@ class NotificationForwarderTest {
     @Test
     fun `progress completing is sent at once`() = runTest {
         val f = forwarder()
-        f.onPosted { progressing(50) }
+        f.onPosted("k1") { progressing(50) }
         runCurrent()
         advanceTimeBy(100)
-        f.onPosted { progressing(60) }
+        f.onPosted("k1") { progressing(60) }
         runCurrent()
         assertEquals(1, fake.sent.size) // throttled
 
         advanceTimeBy(100)
-        f.onPosted { progressing(100) }
+        f.onPosted("k1") { progressing(100) }
         runCurrent()
         assertEquals(2, fake.sent.size)
         assertEquals(100, fake.sent[1].body["progress"]!!.jsonObject["value"]!!.jsonPrimitive.int)
@@ -473,10 +475,10 @@ class NotificationForwarderTest {
     @Test
     fun `a call type change is sent at once`() = runTest {
         val f = forwarder()
-        f.onPosted { call("incoming") }
+        f.onPosted("k1") { call("incoming") }
         runCurrent()
         advanceTimeBy(100)
-        f.onPosted { call("screening") }
+        f.onPosted("k1") { call("screening") }
         runCurrent()
         assertEquals(2, fake.sent.size)
         assertEquals("screening", fake.sent[1].body["call"]!!.jsonObject["type"]!!.jsonPrimitive.content)
@@ -485,8 +487,8 @@ class NotificationForwarderTest {
     @Test
     fun `an outgoing or ongoing call is not forwarded, even as a Live Update`() = runTest {
         val f = forwarder()
-        f.onPosted { call("ongoing") }
-        f.onPosted { call("ongoing", key = "promoted").copy(promoted = true) }
+        f.onPosted("k1") { call("ongoing") }
+        f.onPosted("promoted") { call("ongoing", key = "promoted").copy(promoted = true) }
         runCurrent()
         assertTrue(fake.sent.isEmpty())
         assertTrue(forwardedKeys.keys.isEmpty())
@@ -499,15 +501,15 @@ class NotificationForwarderTest {
     @Test
     fun `an answered call is withdrawn at once`() = runTest {
         val f = forwarder()
-        f.onPosted { call("incoming") }
+        f.onPosted("k1") { call("incoming") }
         runCurrent()
         advanceTimeBy(100)
-        f.onPosted { call("ongoing") }
+        f.onPosted("k1") { call("ongoing") }
         runCurrent()
         assertEquals(listOf(MessageTypes.NOTIFICATION_POSTED, MessageTypes.NOTIFICATION_REMOVED), sentTypes)
         assertEquals("k1", fake.sent[1].body["key"]!!.jsonPrimitive.content)
 
-        f.onPosted { call("ongoing") } // later updates of the call send nothing
+        f.onPosted("k1") { call("ongoing") } // later updates of the call send nothing
         f.onRemoved("k1")
         runCurrent()
         advanceTimeBy(5_000)
@@ -518,10 +520,10 @@ class NotificationForwarderTest {
     @Test
     fun `an answered call drops a ringing update that was still waiting`() = runTest {
         val f = forwarder()
-        f.onPosted { call("incoming") }
+        f.onPosted("k1") { call("incoming") }
         runCurrent()
-        f.onPosted { call("incoming").copy(text = "Anna (work)") } // throttled
-        f.onPosted { call("ongoing") }
+        f.onPosted("k1") { call("incoming").copy(text = "Anna (work)") } // throttled
+        f.onPosted("k1") { call("ongoing") }
         runCurrent()
         advanceTimeBy(5_000)
         runCurrent()
@@ -531,10 +533,10 @@ class NotificationForwarderTest {
     @Test
     fun `pausing does not withdraw what was already forwarded`() = runTest {
         val f = forwarder()
-        f.onPosted { snapshot(text = "1") }
+        f.onPosted("k1") { snapshot(text = "1") }
         runCurrent()
         prefs.setForwardingPaused(true)
-        f.onPosted { snapshot(text = "2") }
+        f.onPosted("k1") { snapshot(text = "2") }
         runCurrent()
         advanceTimeBy(5_000)
         runCurrent()
@@ -545,11 +547,11 @@ class NotificationForwarderTest {
     fun `a burst of updates while images upload never lets an older state overtake a newer one`() = runTest {
         val uploader = SlowUploader(delayMs = 5_000)
         val f = forwarder(images = encodeAll, uploader = uploader)
-        f.onPosted { withImage("1") }
+        f.onPosted("k1") { withImage("1") }
         runCurrent()
         for (i in 2..4) {
             advanceTimeBy(1_000)
-            f.onPosted { withImage("$i") }
+            f.onPosted("k1") { withImage("$i") }
             runCurrent()
         }
         advanceTimeBy(30_000)
@@ -562,11 +564,67 @@ class NotificationForwarderTest {
     }
 
     @Test
+    fun `a progress storm reads only the newest state and loads images only for the states it sends`() = runTest {
+        var loads = 0
+        val reads = mutableListOf<Int>()
+        val f = forwarder(images = ImageLoader { sources -> loads++; encodeAll.load(sources) })
+        fun post(value: Int) = f.onPosted("k1") {
+            reads += value
+            progressing(value).copy(imageSources = mapOf(ImageSlot.LargeIcon to ImageSource.FromApp("com.chat", null)))
+        }
+        post(1)
+        runCurrent()
+        for (v in 2..9) post(v) // a burst before the worker looks again: only the newest is read
+        runCurrent()
+        for (v in 10..20) {
+            advanceTimeBy(100)
+            post(v)
+            runCurrent()
+        }
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(listOf(1, 20), fake.sent.map { it.body["progress"]!!.jsonObject["value"]!!.jsonPrimitive.int })
+        assertEquals("images are loaded after the throttle, once per send", 2, loads)
+        assertTrue("2..8 were never read", reads.none { it in 2..8 })
+    }
+
+    @Test
+    fun `a slow image load holds no other key and gives up after the timeout`() = runTest {
+        val f = forwarder(
+            images = ImageLoader { sources ->
+                if (sources.values.any { (it as ImageSource.FromApp).packageName == "com.slow" }) {
+                    withContext(NonCancellable) { delay(60_000) } // a content provider that does not answer
+                }
+                encodeAll.load(sources)
+            },
+            uploader = BlobUploader { images -> images.mapValues { blobRef("x") } },
+        )
+        f.onPosted("slow") {
+            snapshot(key = "slow", text = "s").copy(imageSources = mapOf(ImageSlot.LargeIcon to ImageSource.FromApp("com.slow", null)))
+        }
+        f.onPosted("fast") { withImage("f", key = "fast") }
+        f.onRemoved("gone")
+        runCurrent()
+        assertEquals(listOf("f"), fake.sent.indices.map { postedText(it) })
+
+        advanceTimeBy(NotificationForwarder.IMAGE_LOAD_TIMEOUT_MS)
+        runCurrent()
+        assertEquals(listOf("f", "s"), fake.sent.indices.map { postedText(it) })
+        assertTrue("sent without the image it could not load", "large_icon" !in fake.sent[1].body)
+        assertEquals(listOf("notification_images_timeout"), logged)
+
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(2, fake.sent.size)
+    }
+
+    @Test
     fun `updates of different keys upload at the same time`() = runTest {
         val uploader = SlowUploader(delayMs = 5_000)
         val f = forwarder(images = encodeAll, uploader = uploader)
-        f.onPosted { withImage("a", key = "ka") }
-        f.onPosted { withImage("b", key = "kb") }
+        f.onPosted("ka") { withImage("a", key = "ka") }
+        f.onPosted("kb") { withImage("b", key = "kb") }
         runCurrent()
         advanceTimeBy(5_001)
         runCurrent()
@@ -577,7 +635,7 @@ class NotificationForwarderTest {
     @Test
     fun `a removal waits for the send of the same key that is in flight`() = runTest {
         val f = forwarder(images = encodeAll, uploader = SlowUploader(delayMs = 5_000))
-        f.onPosted { withImage("1") }
+        f.onPosted("k1") { withImage("1") }
         runCurrent()
         f.onRemoved("k1") // the user dismissed it while its image was uploading
         runCurrent()
@@ -593,9 +651,9 @@ class NotificationForwarderTest {
     fun `removed is sent only for forwarded keys and cancels a pending update`() = runTest {
         val f = forwarder()
         f.onRemoved("never-forwarded")
-        f.onPosted { snapshot(text = "1") }
+        f.onPosted("k1") { snapshot(text = "1") }
         runCurrent()
-        f.onPosted { snapshot(text = "2") } // throttled
+        f.onPosted("k1") { snapshot(text = "2") } // throttled
         f.onRemoved("k1")
         runCurrent()
         advanceTimeBy(5_000)
@@ -610,7 +668,7 @@ class NotificationForwarderTest {
 
     @Test
     fun `a forwarded key survives a listener reconnect and its removal is still sent`() = runTest {
-        forwarder().onPosted { snapshot() }
+        forwarder().onPosted("k1") { snapshot() }
         runCurrent()
         assertEquals(setOf("k1"), forwardedKeys.keys)
 
@@ -625,8 +683,8 @@ class NotificationForwarderTest {
     @Test
     fun `reconcile sends removed for forwarded keys that are no longer showing`() = runTest {
         val f = forwarder()
-        f.onPosted { snapshot(key = "gone") }
-        f.onPosted { snapshot(key = "still") }
+        f.onPosted("gone") { snapshot(key = "gone") }
+        f.onPosted("still") { snapshot(key = "still") }
         runCurrent()
 
         forwarder().reconcile { setOf("still", "other") }
@@ -643,7 +701,7 @@ class NotificationForwarderTest {
 
     @Test
     fun `catch up forwards what was posted while the listener was unbound, through the usual filters`() = runTest {
-        forwarder().onPosted { snapshot(key = "old") }
+        forwarder().onPosted("old") { snapshot(key = "old") }
         runCurrent()
         apps.setMode("com.off", AppForwardingMode.OFF)
 
@@ -684,7 +742,7 @@ class NotificationForwarderTest {
     fun `a key that had no recipients is not removed later`() = runTest {
         val f = forwarder()
         fake.nextSendResult = SendResult.NoRecipients
-        f.onPosted { snapshot() }
+        f.onPosted("k1") { snapshot() }
         runCurrent()
         f.onRemoved("k1")
         runCurrent()
@@ -697,7 +755,7 @@ class NotificationForwarderTest {
     fun `a queued send schedules the outbox worker`() = runTest {
         val f = forwarder()
         fake.nextSendResult = SendResult.Queued("01a1268a-e800-7000-8000-000000000000")
-        f.onPosted { snapshot() }
+        f.onPosted("k1") { snapshot() }
         runCurrent()
         assertEquals(1, scheduler.flushes)
         f.onRemoved("k1")
@@ -711,7 +769,7 @@ class NotificationForwarderTest {
     fun `the action window is told which devices were online when a notification was accepted`() = runTest {
         val f = forwarder()
         fake.nextSendResult = SendResult.Sent("01a1268a-e800-7000-8000-000000000000", setOf("mac-1"))
-        f.onPosted { snapshot() }
+        f.onPosted("k1") { snapshot() }
         runCurrent()
         assertEquals(listOf(setOf("mac-1")), signal.online)
     }
@@ -721,7 +779,7 @@ class NotificationForwarderTest {
         val cjk = "漢".repeat(4000)
         sync.tooLargeFirst = true
         val f = forwarder()
-        f.onPosted {
+        f.onPosted("k1") {
             snapshot().copy(title = cjk, text = cjk, subText = cjk, rich = RichContent(bigText = cjk, summaryText = cjk))
         }
         runCurrent()
@@ -735,12 +793,12 @@ class NotificationForwarderTest {
     @Test
     fun `piggyback fetches are coalesced`() = runTest {
         val f = forwarder()
-        repeat(5) { i -> f.onPosted { snapshot(key = "k$i") } }
+        repeat(5) { i -> f.onPosted("k$i") { snapshot(key = "k$i") } }
         runCurrent()
         assertEquals(5, fake.sent.size)
         assertEquals(1, sync.fetches)
         advanceTimeBy(NotificationForwarder.FETCH_INTERVAL_MS)
-        f.onPosted { snapshot(key = "late") }
+        f.onPosted("late") { snapshot(key = "late") }
         runCurrent()
         assertEquals(2, sync.fetches)
     }
@@ -748,8 +806,8 @@ class NotificationForwarderTest {
     @Test
     fun `a failing read does not stop the forwarder`() = runTest {
         val f = forwarder()
-        f.onPosted { throw IllegalStateException("bad extras") }
-        f.onPosted { snapshot() }
+        f.onPosted("bad") { throw IllegalStateException("bad extras") }
+        f.onPosted("k1") { snapshot() }
         runCurrent()
         assertEquals(1, fake.sent.size)
         assertEquals(listOf("notification_failed IllegalStateException"), logged)
@@ -759,13 +817,13 @@ class NotificationForwarderTest {
     fun `a send that throws a checked exception does not wedge the key`() = runTest {
         val f = forwarder()
         sync.failNextSend = java.io.IOException("hub down")
-        f.onPosted { snapshot(text = "1") }
+        f.onPosted("k1") { snapshot(text = "1") }
         runCurrent()
         assertEquals(0, fake.sent.size)
         assertEquals(listOf("notification_failed IOException"), logged)
 
         advanceTimeBy(2_000)
-        f.onPosted { snapshot(text = "2") }
+        f.onPosted("k1") { snapshot(text = "2") }
         runCurrent()
         assertEquals(listOf("2"), fake.sent.indices.map { postedText(it) })
     }

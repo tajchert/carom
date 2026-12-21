@@ -171,7 +171,7 @@ class CaromListenerService : NotificationListenerService() {
         if (sbn.packageName == packageName) return
         mediaBridge.onPosted(sbn)
         callTracker.onPosted(sbn)
-        f.onPosted { read(sbn, rankingMap ?: currentRanking) }
+        f.onPosted(sbn.key) { read(sbn, rankingMap ?: currentRanking) }
     }
 
     private fun read(sbn: StatusBarNotification, map: RankingMap?): NotificationSnapshot =

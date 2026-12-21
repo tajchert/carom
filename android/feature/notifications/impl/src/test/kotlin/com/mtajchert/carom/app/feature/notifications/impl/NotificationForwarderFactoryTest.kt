@@ -48,14 +48,14 @@ class NotificationForwarderFactoryTest {
             override fun onActivity() = Unit
         }
         fake.nextSendResult = SendResult.Sent("01a1268a-e800-7000-8000-000000000000", setOf("mac"))
-        factory(Optional.of(signal)).create(backgroundScope, env()).onPosted { snapshot }
+        factory(Optional.of(signal)).create(backgroundScope, env()).onPosted(snapshot.key) { snapshot }
         runCurrent()
         assertEquals(listOf(setOf("mac")), heard)
     }
 
     @Test
     fun `without a bound signal forwarding still works`() = runTest {
-        factory(Optional.empty()).create(backgroundScope, env()).onPosted { snapshot }
+        factory(Optional.empty()).create(backgroundScope, env()).onPosted(snapshot.key) { snapshot }
         runCurrent()
         assertEquals(1, fake.sent.size)
     }

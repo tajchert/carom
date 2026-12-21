@@ -11,6 +11,7 @@ import com.mtajchert.carom.app.core.protocol.MessageTypes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -41,15 +42,17 @@ internal object NoActivitySignal : ActivitySignal {
  * The phone side of notification mirroring (V2 spec §5.1).
  *
  * Listener callbacks only enqueue (O(1) on the main thread). One consumer coroutine in [scope]
- * reads each notification, runs the filters, loads its images and hands the result to a per-key
- * worker. Everything stops when [scope] is cancelled (the listener disconnected).
+ * hands each event, still unread, to a per-key worker. Everything stops when [scope] is cancelled
+ * (the listener disconnected).
  *
  * **Per-key ordering.** `msg_id` is assigned when a message is sent, so two sends for one key
  * must never overlap: a slow image upload could otherwise let an older state reach the Mac after
  * a newer one. Each key has at most one worker. The worker takes the newest state (earlier ones
- * that were not yet started are discarded), waits for the throttle window, uploads, sends, and
- * only then looks at the next state. A removal replaces whatever is waiting and runs after the
- * send in flight. Different keys run in parallel; uploads are bounded by [BlobUploader].
+ * that were not yet started are discarded without being read), reads it, runs the filters, waits
+ * for the throttle window, and only then loads its images (bounded by [IMAGE_LOAD_TIMEOUT_MS]),
+ * uploads and sends; then it looks at the next state. A removal replaces whatever is waiting and
+ * runs after the send in flight. Different keys run in parallel; uploads are bounded by
+ * [BlobUploader].
  *
  * Sending goes through [CaromSync.send], which routes, seals and stores in the outbox; a queued
  * message is left to WorkManager. `removed` is sent only for keys this phone forwarded; they are
@@ -70,7 +73,7 @@ class NotificationForwarder(
     private val activity: ActivitySignal = NoActivitySignal,
 ) {
     private sealed interface Event {
-        class Posted(val read: suspend () -> NotificationSnapshot?) : Event
+        class Posted(val key: String, val read: suspend () -> NotificationSnapshot?) : Event
         class Removed(val key: String) : Event
         class Reconcile(val activeKeys: () -> Set<String>?) : Event
         class CatchUp(val active: () -> List<Active>?) : Event
@@ -78,17 +81,20 @@ class NotificationForwarder(
     }
 
     private sealed interface Work {
-        class Post(
-            val n: NotificationSnapshot,
-            val appName: String,
-            val hide: Boolean,
-            val images: Map<ImageSlot, EncodedImage>,
-            val traits: UpdateThrottle.Traits,
-            val hash: String,
-        ) : Work
+        class Post(val read: suspend () -> NotificationSnapshot?) : Work
 
         data object Remove : Work
     }
+
+    /** A post that passed the filters, its images loaded, ready to upload and send. */
+    private class Prepared(
+        val n: NotificationSnapshot,
+        val appName: String,
+        val hide: Boolean,
+        val images: Map<ImageSlot, EncodedImage>,
+        val traits: UpdateThrottle.Traits,
+        val hash: String,
+    )
 
     /** The newest waiting [Work] of one key and whether its worker is running. Guarded by [lock]. */
     private class Slot {
@@ -99,7 +105,7 @@ class NotificationForwarder(
         val wake = Channel<Unit>(Channel.CONFLATED)
     }
 
-    /** A notification that is showing when the listener connects; [read] runs on the consumer. */
+    /** A notification that is showing when the listener connects; [read] runs on its key's worker. */
     class Active(val key: String, val read: suspend () -> NotificationSnapshot?)
 
     private val events = Channel<Event>(Channel.UNLIMITED)
@@ -128,9 +134,12 @@ class NotificationForwarder(
         }
     }
 
-    /** Called on the listener's thread; [read] runs later on the consumer, off the main thread. */
-    fun onPosted(read: suspend () -> NotificationSnapshot?) {
-        events.trySend(Event.Posted(read))
+    /**
+     * Called on the listener's thread; [read] runs later on [key]'s worker, off the main thread,
+     * and not at all when a newer state of [key] arrives first.
+     */
+    fun onPosted(key: String, read: suspend () -> NotificationSnapshot?) {
+        events.trySend(Event.Posted(key, read))
     }
 
     fun onRemoved(key: String) {
@@ -158,20 +167,12 @@ class NotificationForwarder(
     private suspend fun caughtUp(active: () -> List<Active>?) {
         val list = active() ?: return
         val known = forwarded.all()
-        for (a in list.filter { it.key !in known }.takeLast(RESYNC_MAX)) {
-            try {
-                a.read()?.let { posted(it) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                env.log("notification_failed", e.javaClass.simpleName)
-            }
-        }
+        for (a in list.filter { it.key !in known }.takeLast(RESYNC_MAX)) submit(a.key, Work.Post(a.read))
     }
 
     private suspend fun handle(event: Event) {
         when (event) {
-            is Event.Posted -> event.read()?.let { posted(it) }
+            is Event.Posted -> submit(event.key, Work.Post(event.read))
             is Event.Removed -> submit(event.key, Work.Remove)
             is Event.Resync -> resynced(event.requester, event.active)
             is Event.CatchUp -> caughtUp(event.active)
@@ -210,9 +211,9 @@ class NotificationForwarder(
         val admitted = admission(n, resync = true) as? Admission.Admitted ?: return
         // Only the per-app icons: they come from the convergent cache; message-scoped images are skipped.
         val sources = n.imageSources.filterKeys { it.convergent && (!admitted.hide || it == ImageSlot.AppIcon) }
-        val encoded = if (sources.isEmpty()) emptyMap() else images.load(sources)
+        val encoded = loadImages(sources)
         val refs = if (encoded.isEmpty()) emptyMap() else uploader.upload(encoded)
-        val work = Work.Post(n.copy(imageSources = emptyMap()), admitted.label, admitted.hide, encoded, UpdateThrottle.Traits(), hash = "")
+        val work = Prepared(n.copy(imageSources = emptyMap()), admitted.label, admitted.hide, encoded, UpdateThrottle.Traits(), hash = "")
         val result = sendBody(work, refs, NotificationMapper.MAX_BODY_BYTES, requester)
             .let { if (it == SendResult.TooLarge) sendBody(work, refs, NotificationMapper.FALLBACK_BODY_BYTES, requester) else it }
         // The Mac may now show this key, so a later removal must reach it.
@@ -242,41 +243,58 @@ class NotificationForwarder(
         return Admission.Admitted(app.label, hide = app.mode == AppForwardingMode.HIDE_CONTENT)
     }
 
-    private suspend fun posted(n: NotificationSnapshot) {
-        val admitted = when (val a = admission(n, resync = false)) {
-            is Admission.Admitted -> a
+    /** Reads [work] and runs the filters; null when there is nothing to send. Runs on [key]'s worker. */
+    private suspend fun admitted(key: String, work: Work.Post): Pending? {
+        val n = work.read() ?: return null
+        return when (val a = admission(n, resync = false)) {
+            is Admission.Admitted -> Pending(n, a.label, a.hide)
             is Admission.Skipped -> {
                 // A key the Mac may show turned into one that is not forwarded (an answered call is now a
-                // call in progress): withdraw it, and drop any update still waiting. Only for ongoing, so
-                // pausing or unlocking the phone does not clear what the Mac already shows.
-                if (a.reason == SkipReason.ONGOING && isKnown(n.key)) submit(n.key, Work.Remove)
-                return
+                // call in progress): withdraw it; a newer state still waiting was already dropped. Only for
+                // ongoing, so pausing or unlocking the phone does not clear what the Mac already shows.
+                if (a.reason == SkipReason.ONGOING && forwarded.contains(key)) sendRemoved(key)
+                null
             }
         }
-        val hide = admitted.hide
-        // Content-URI grants end with the notification, so images are loaded now, before any upload.
-        // Hide content shows the app icon only: nothing else is loaded, let alone uploaded.
-        val sources = if (hide) n.imageSources.filterKeys { it == ImageSlot.AppIcon } else n.imageSources
-        val encoded = if (sources.isEmpty()) emptyMap() else images.load(sources)
-        val plain = NotificationMapper.posted(n, admitted.label, hide)
-        submit(
-            n.key,
-            Work.Post(
-                n = n.copy(imageSources = emptyMap()),
-                appName = admitted.label,
-                hide = hide,
-                images = encoded,
-                traits = UpdateThrottle.Traits(
-                    progressComplete = n.rich.progress?.complete == true,
-                    callType = n.rich.call?.type,
-                ),
-                hash = NotificationMapper.contentHash(plain, encoded),
-            ),
+    }
+
+    private class Pending(val n: NotificationSnapshot, val appName: String, val hide: Boolean) {
+        val traits = UpdateThrottle.Traits(
+            progressComplete = n.rich.progress?.complete == true,
+            callType = n.rich.call?.type,
         )
     }
 
-    private suspend fun isKnown(key: String): Boolean =
-        synchronized(lock) { key in slots } || forwarded.contains(key)
+    private suspend fun prepare(p: Pending): Prepared {
+        // Hide content shows the app icon only: nothing else is loaded, let alone uploaded.
+        val sources = if (p.hide) p.n.imageSources.filterKeys { it == ImageSlot.AppIcon } else p.n.imageSources
+        val encoded = loadImages(sources)
+        val plain = NotificationMapper.posted(p.n, p.appName, p.hide)
+        return Prepared(
+            n = p.n.copy(imageSources = emptyMap()),
+            appName = p.appName,
+            hide = p.hide,
+            images = encoded,
+            traits = p.traits,
+            hash = NotificationMapper.contentHash(plain, encoded),
+        )
+    }
+
+    /**
+     * Loads [sources], giving up after [IMAGE_LOAD_TIMEOUT_MS]: a slow content provider must not
+     * hold this key's send, or its later states, forever. A blocked load is left to finish on its own.
+     */
+    private suspend fun loadImages(sources: Map<ImageSlot, ImageSource>): Map<ImageSlot, EncodedImage> {
+        if (sources.isEmpty()) return emptyMap()
+        val load = scope.async { runCatching { images.load(sources) } }
+        val result = withTimeoutOrNull(IMAGE_LOAD_TIMEOUT_MS) { load.await() }
+        if (result == null) {
+            load.cancel()
+            env.log("notification_images_timeout")
+            return emptyMap()
+        }
+        return result.getOrThrow()
+    }
 
     /** Makes [work] the newest state of [key] and starts the key's worker if none is running. */
     private fun submit(key: String, work: Work) {
@@ -304,17 +322,10 @@ class NotificationForwarder(
                     }
                 } ?: break
                 try {
-                    when (work) {
-                        Work.Remove -> if (claim(slot, work)) sendRemoved(key)
-                        is Work.Post -> {
-                            val wait = synchronized(throttle) { throttle.delayFor(key, env.now(), work.traits) }
-                            if (wait > 0) {
-                                // Trailing edge: look at the newest state again when the window ends, or earlier when
-                                // a newer state arrives (it may be a completed progress bar or a call change).
-                                withTimeoutOrNull(wait) { slot.wake.receive() }
-                            } else if (claim(slot, work)) {
-                                sendPosted(work)
-                            }
+                    if (claim(slot, work)) {
+                        when (work) {
+                            Work.Remove -> sendRemoved(key)
+                            is Work.Post -> admitted(key, work)?.let { if (throttled(key, slot, it)) sendPosted(prepare(it)) }
                         }
                     }
                 } catch (e: CancellationException) {
@@ -329,6 +340,20 @@ class NotificationForwarder(
         }
     }
 
+    /**
+     * Waits for [key]'s throttle window. True when [p] is still the newest state when the window
+     * ends (trailing edge); false when a newer state arrived meanwhile and replaces it, since that
+     * one may be a completed progress bar or a call change that skips the wait.
+     */
+    private suspend fun throttled(key: String, slot: Slot, p: Pending): Boolean {
+        while (true) {
+            val wait = synchronized(throttle) { throttle.delayFor(key, env.now(), p.traits) }
+            if (wait <= 0) return true
+            withTimeoutOrNull(wait) { slot.wake.receive() }
+            if (synchronized(lock) { slot.work != null }) return false
+        }
+    }
+
     /** Takes [work] out of the slot unless a newer state replaced it meanwhile. */
     private fun claim(slot: Slot, work: Work): Boolean = synchronized(lock) {
         if (slot.work === work) {
@@ -339,7 +364,7 @@ class NotificationForwarder(
         }
     }
 
-    private suspend fun sendPosted(work: Work.Post) {
+    private suspend fun sendPosted(work: Prepared) {
         val key = work.n.key
         if (synchronized(throttle) { throttle.isDuplicate(key, work.hash) }) return
         val refs = if (work.images.isEmpty()) emptyMap() else uploader.upload(work.images)
@@ -359,7 +384,7 @@ class NotificationForwarder(
     }
 
     private suspend fun sendBody(
-        work: Work.Post,
+        work: Prepared,
         refs: Map<ImageSlot, MessageBodies.BlobRef>,
         maxBodyBytes: Int,
         resyncFor: String? = null,
@@ -437,6 +462,7 @@ class NotificationForwarder(
     companion object {
         const val FETCH_INTERVAL_MS = 15_000L
         const val RESYNC_MAX = 50
+        const val IMAGE_LOAD_TIMEOUT_MS = 10_000L
         private const val RESYNC_TTL_S = 86_400L
     }
 }
