@@ -35,7 +35,7 @@ defaults:
 jobs:
   macos:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45  # the notary wait alone may take 15
     outputs:
       notarized: ${{ steps.signing.outputs.enabled }}
     defaults:
@@ -116,6 +116,7 @@ jobs:
             ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$IDENTITY" \
             OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN --timestamp" ENABLE_HARDENED_RUNTIME=YES \
+            CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
             build | tail -n 20
           APP="$RUNNER_TEMP/dd/Build/Products/Release/Carom.app"
           codesign --verify --deep --strict "$APP"
@@ -124,6 +125,12 @@ jobs:
             || { echo "Carom.app is not signed with the Developer ID certificate." >&2; exit 1; }
           grep -q 'flags=.*runtime' <<<"$SIGNATURE" \
             || { echo "Carom.app is not signed with the hardened runtime." >&2; exit 1; }
+          # The notary service rejects get-task-allow, which Xcode adds to non-archive builds.
+          ENTITLEMENTS=$(codesign -d --entitlements - "$APP" 2>&1)
+          if grep -q 'get-task-allow' <<<"$ENTITLEMENTS"; then
+            echo "Carom.app is signed with com.apple.security.get-task-allow." >&2
+            exit 1
+          fi
 
       - name: Notarize and staple
         if: steps.signing.outputs.enabled == 'true'
