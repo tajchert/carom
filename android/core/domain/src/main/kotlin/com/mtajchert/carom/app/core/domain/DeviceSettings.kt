@@ -1,6 +1,7 @@
 package com.mtajchert.carom.app.core.domain
 
 import com.mtajchert.carom.app.core.data.repository.UserPreferencesRepository
+import com.mtajchert.carom.app.core.data.repository.loadWhenReadable
 import com.mtajchert.carom.app.core.data.sync.CaromSync
 import com.mtajchert.carom.app.core.data.sync.DirectoryEntry
 import com.mtajchert.carom.app.core.data.sync.DirectoryStore
@@ -13,6 +14,7 @@ import com.mtajchert.carom.app.core.protocol.MessageTypes
 import com.mtajchert.carom.app.core.protocol.ReceiveRule
 import com.mtajchert.carom.app.core.protocol.Routing
 import com.mtajchert.carom.app.core.security.SecretVault
+import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.onStart
@@ -98,7 +100,7 @@ class ObserveReceiveMatrixUseCase @Inject constructor(
 ) {
     operator fun invoke(): Flow<ReceiveMatrix> = combine(
         directory.observe(),
-        vault.contents.onStart { vault.load() },
+        vault.contents.onStart { vault.loadWhenReadable() },
         rulesStore.rules,
     ) { entries, contents, rules ->
         val selfId = contents?.identity?.deviceId ?: return@combine ReceiveMatrix.EMPTY
@@ -145,7 +147,7 @@ class SetReceiveRuleUseCase @Inject constructor(
      * Returns false when the record could not be published now (it is retried on the next refresh).
      */
     suspend operator fun invoke(type: String, senderId: String, allow: Boolean): Boolean {
-        val selfId = vault.load().identity?.deviceId ?: return false
+        val selfId = selfId() ?: return false
         val entries = directory.all()
         val senders = entries.filter { it.trusted && it.id != selfId }.map { it.id }.toSet()
         val now = when (val rule = currentRules(entries, selfId)[type]) {
@@ -163,7 +165,7 @@ class SetReceiveRuleUseCase @Inject constructor(
      * republishes the record. An empty list removes the type, which means "do not send me this".
      */
     suspend fun setRule(type: String, rule: ReceiveRule): Boolean {
-        val selfId = vault.load().identity?.deviceId ?: return false
+        val selfId = selfId() ?: return false
         val rules = currentRules(directory.all(), selfId).toMutableMap()
         when {
             rule is ReceiveRule.Only && rule.senders.isEmpty() -> rules.remove(type)
@@ -172,6 +174,13 @@ class SetReceiveRuleUseCase @Inject constructor(
         }
         rulesStore.setReceiveRules(rules)
         return sync.publishOwnRecord()
+    }
+
+    /** Null while not paired or while the Keystore cannot read the vault; the change is then not saved. */
+    private suspend fun selfId(): String? = try {
+        vault.load().identity?.deviceId
+    } catch (_: VaultUnavailableException) {
+        null
     }
 
     /** The stored choice, else what the record published, else the SPEC §5.1 defaults. */

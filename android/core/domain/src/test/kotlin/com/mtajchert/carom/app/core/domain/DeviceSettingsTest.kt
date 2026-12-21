@@ -12,7 +12,9 @@ import com.mtajchert.carom.app.core.protocol.DeviceRecord
 import com.mtajchert.carom.app.core.protocol.Identity
 import com.mtajchert.carom.app.core.protocol.MessageTypes
 import com.mtajchert.carom.app.core.protocol.ReceiveRule
+import com.mtajchert.carom.app.core.security.SecretVault
 import com.mtajchert.carom.app.core.security.VaultContents
+import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import com.mtajchert.carom.app.core.testing.repository.FakeSessionRepository
 import com.mtajchert.carom.app.core.testing.repository.FakeUserPreferencesRepository
 import com.mtajchert.carom.app.core.testing.runtime.FakeReceiveRulesStore
@@ -27,6 +29,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class DeviceSettingsTest {
     private val self = Identity.generate()
@@ -63,6 +66,24 @@ class DeviceSettingsTest {
         assertTrue(matrix.isAllowed(MessageTypes.CLIPBOARD_SET, laptop))
         assertTrue(matrix.isAllowed(MessageTypes.NOTIFICATION_DISMISS, mac))
         assertFalse(matrix.isAllowed(MessageTypes.NOTIFICATION_DISMISS, laptop))
+    }
+
+    @Test
+    fun `an unreadable vault delays the matrix and refuses rule changes instead of crashing`() = runTest {
+        setUpDirectory(mapOf(MessageTypes.CLIPBOARD_SET to ReceiveRule.Everyone))
+        var failures = 2
+        val flaky = object : SecretVault by vault {
+            override suspend fun load(): VaultContents {
+                if (failures-- > 0) throw VaultUnavailableException(IOException("keystore busy"))
+                return vault.load()
+            }
+        }
+        val matrix = ObserveReceiveMatrixUseCase(directory, flaky, rules)().first()
+        assertEquals(listOf("Mac", "Laptop"), matrix.senders.map { it.name })
+
+        failures = 1
+        assertFalse(SetReceiveRuleUseCase(directory, flaky, rules, profile, sync)(MessageTypes.CLIPBOARD_SET, mac, allow = false))
+        assertEquals(0, sync.published)
     }
 
     @Test

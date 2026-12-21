@@ -65,7 +65,7 @@ class DefaultSessionRepository @Inject constructor(
  * Loads the vault, retrying with capped backoff while the Keystore cannot read it. Nothing new is
  * emitted meanwhile, so the app stays on its loading state instead of crashing or showing "not paired".
  */
-internal suspend fun SecretVault.loadWhenReadable() {
+suspend fun SecretVault.loadWhenReadable() {
     var backoff = VAULT_RETRY_START_MS
     while (true) {
         try {
