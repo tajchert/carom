@@ -1,6 +1,7 @@
 package com.mtajchert.carom.app.core.data.work
 
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
 import com.mtajchert.carom.app.core.data.sync.CaromSync
 import com.mtajchert.carom.app.core.data.sync.FlushResult
 import com.mtajchert.carom.app.core.testing.sync.FakeCaromSync
@@ -41,6 +42,14 @@ class OutboxWorkerTest {
         next = FlushResult(sent = 2, dropped = 0, remaining = 0, nextAttemptAt = null)
         assertFalse(flushOutbox(sync))
         assertEquals(1, fake.fetches)
+    }
+
+    @Test
+    fun `an unexpected error in a round retries`() = runTest {
+        val throwing = object : CaromSync by fake {
+            override suspend fun flushOutbox(): FlushResult = throw IllegalStateException("store")
+        }
+        assertEquals(ListenableWorker.Result.retry(), retryOnError { if (flushOutbox(throwing)) ListenableWorker.Result.retry() else ListenableWorker.Result.success() })
     }
 
     @Test

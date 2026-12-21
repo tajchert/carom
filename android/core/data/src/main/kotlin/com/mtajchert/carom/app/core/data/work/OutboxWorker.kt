@@ -6,6 +6,7 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -13,6 +14,7 @@ import androidx.work.WorkerParameters
 import com.mtajchert.carom.app.core.data.sync.CaromSync
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -34,7 +36,7 @@ class OutboxWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         // Before reading the outbox, so a send queued from here on enqueues a round behind this one.
         pending.outbox.started()
-        return if (flushOutbox(sync)) Result.retry() else Result.success()
+        return retryOnError { if (flushOutbox(sync)) Result.retry() else Result.success() }
     }
 
     companion object {
@@ -51,6 +53,15 @@ internal suspend fun flushOutbox(sync: CaromSync): Boolean {
     val flush = sync.flushOutbox()
     if (flush.sent > 0) sync.fetchMessages()
     return flush.nextAttemptAt != null
+}
+
+/** Runs a worker round; an unexpected failure (a store, a bug) retries with backoff instead of failing the chain. */
+internal suspend fun retryOnError(round: suspend () -> ListenableWorker.Result): ListenableWorker.Result = try {
+    round()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    ListenableWorker.Result.retry()
 }
 
 /** A unique-work request that is enqueued and has not started; another request then adds nothing. */

@@ -27,10 +27,12 @@ class FetchWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         pending.fetch.started()
         if (live.connected.value) return Result.success()
-        sync.flushOutbox()
-        return when (val result = sync.fetchMessages()) {
-            is FetchResult.Failed -> if (result.retryable && runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.success()
-            else -> Result.success()
+        return retryOnError {
+            sync.flushOutbox()
+            when (val result = sync.fetchMessages()) {
+                is FetchResult.Failed -> if (result.retryable && runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.success()
+                else -> Result.success()
+            }
         }
     }
 
