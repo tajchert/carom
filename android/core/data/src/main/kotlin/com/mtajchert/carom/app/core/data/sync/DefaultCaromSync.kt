@@ -178,7 +178,7 @@ class DefaultCaromSync(
                         sentListener.onSent()
                         SendResult.Sent(item.msgId, result.online)
                     }
-                    is Attempt.Retry -> SendResult.Queued(item.msgId)
+                    Attempt.Retry -> SendResult.Queued(item.msgId)
                     is Attempt.Dropped -> SendResult.Dropped(item.msgId, result.code)
                 }
             }
@@ -238,12 +238,12 @@ class DefaultCaromSync(
             outbox.due(clock.now(), FLUSH_BATCH).filter { it.msgId !in claimed }
         }
         for (item in due) {
-            when (val result = attempt(s, item)) {
+            when (attempt(s, item)) {
                 is Attempt.Sent -> sent++
-                is Attempt.Retry -> {
+                Attempt.Retry -> {
                     retry++
-                    // The rest would wait out the same timeout; they stay due for the next flush.
-                    if (result.unreachable) break
+                    // The Hub is unreachable or refusing for now; the rest stay due for the next flush.
+                    break
                 }
                 is Attempt.Dropped -> dropped++
             }
@@ -287,7 +287,7 @@ class DefaultCaromSync(
 
     private sealed interface Attempt {
         data class Sent(val online: Set<String>) : Attempt
-        data class Retry(val unreachable: Boolean) : Attempt
+        data object Retry : Attempt
         data class Dropped(val code: String) : Attempt
     }
 
@@ -317,7 +317,7 @@ class DefaultCaromSync(
                     }
                     e.isRetryable -> {
                         failed(e)
-                        return retry(item, e.code.code, unreachable = false)
+                        return retry(item, e.code.code)
                     }
                     else -> {
                         failed(e)
@@ -326,7 +326,7 @@ class DefaultCaromSync(
                 }
             } catch (e: HubException) {
                 failed(e)
-                return retry(item, "network", unreachable = true)
+                return retry(item, "network")
             }
         }
         return drop(item, "conflict")
@@ -372,12 +372,12 @@ class DefaultCaromSync(
         )
     }
 
-    private suspend fun retry(item: OutboxItem, code: String, unreachable: Boolean): Attempt {
+    private suspend fun retry(item: OutboxItem, code: String): Attempt {
         val attempts = item.attempts + 1
         val delay = (RETRY_BASE_MS shl (attempts - 1).coerceAtMost(10)).coerceAtMost(RETRY_MAX_MS)
         outbox.put(item.copy(attempts = attempts, nextAttemptAt = clock.now() + delay, lastError = code))
         log.log("send_retry", code)
-        return Attempt.Retry(unreachable)
+        return Attempt.Retry
     }
 
     private suspend fun drop(item: OutboxItem, code: String): Attempt {

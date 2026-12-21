@@ -350,6 +350,24 @@ class DefaultCaromSyncTest {
     }
 
     @Test
+    fun `a flush stops at a retryable hub error too`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        h.join(phone, "Mac")
+        repeat(3) {
+            h.hub.failures["POST /v1/messages"] = FakeHub.networkFailure()
+            assertTrue(phone.sync.send(MessageTypes.CLIPBOARD_SET, clipboard("item $it")) is SendResult.Queued)
+        }
+        h.clock.advance(60_000)
+        h.hub.requests.clear()
+        h.hub.failures["POST /v1/messages"] = HubException.Http(503, HubErrorCode.UNAVAILABLE, null, null)
+
+        val flush = phone.sync.flushOutbox()
+        assertEquals(1, h.hub.requests.count { it == "POST /v1/messages" })
+        assertEquals(0, flush.sent)
+    }
+
+    @Test
     fun `a send is stored at once while a flush waits on the network and goes out after it`() = runTest {
         val h = SyncHarness(this)
         val phone = h.setUp()
