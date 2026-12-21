@@ -4,7 +4,7 @@ import { runInDurableObject } from "cloudflare:test";
 import type { Hub } from "../src/hub";
 import { setupFingerprint } from "../src/token";
 import { TEST_SETUP_TOKEN } from "./constants";
-import { api, call, expectError, hubSql, hubStub, setupFirstDevice, setupTokenBody, TestDevice, wipeHub } from "./helpers";
+import { api, call, expectError, hubSql, hubStub, pairDevice, setupFirstDevice, setupTokenBody, TestDevice, wipeHub } from "./helpers";
 
 beforeEach(wipeHub);
 
@@ -37,6 +37,39 @@ describe("POST /v1/setup", () => {
     await expectError(api("POST", "/v1/setup", { body: { ...setupTokenBody(), sign_pub: "AAAA", kx_pub: device.keys.kx_pub } }), 400, "bad_request");
     await expectError(api("POST", "/v1/setup", { body: { ...setupTokenBody(), ...device.keys, extra: 1 } }), 400, "bad_request");
     await expectError(api("POST", "/v1/setup", { rawBody: "not json" }), 400, "bad_request");
+  });
+
+  it("answers a repeat by the claiming device again while it is the only device", async () => {
+    const device = await setupFirstDevice();
+    const first = device.token!;
+    const again = await call("POST", "/v1/setup", { body: { ...setupTokenBody(), ...device.keys } });
+    expect(again).toEqual({ device_id: device.id, token: expect.any(String) });
+    expect(again.token).not.toBe(first);
+    await expectError(api("GET", "/v1/devices", { token: first }), 401, "unauthorized");
+    const { devices } = await call("GET", "/v1/devices", { token: again.token });
+    expect(devices.map((d: { id: string }) => d.id)).toEqual([device.id]);
+    expect(await hubSql("SELECT id FROM devices")).toEqual([{ id: device.id }]);
+  });
+
+  it("refuses any other repeat with 409", async () => {
+    const device = await setupFirstDevice();
+    const other = new TestDevice();
+    await expectError(api("POST", "/v1/setup", { body: { ...setupTokenBody(), sign_pub: device.keys.sign_pub, kx_pub: other.keys.kx_pub } }), 409, "conflict");
+    await expectError(api("POST", "/v1/setup", { body: { ...setupTokenBody(), sign_pub: other.keys.sign_pub, kx_pub: device.keys.kx_pub } }), 409, "conflict");
+    // A wrong setup token is still refused first, even for the claiming device.
+    await expectError(api("POST", "/v1/setup", { body: { setup_token: "x".repeat(40), ...device.keys } }), 403, "forbidden");
+    // Once a second device exists, the claiming device can no longer repeat setup.
+    await pairDevice(device);
+    await expectError(api("POST", "/v1/setup", { body: { ...setupTokenBody(), ...device.keys } }), 409, "conflict");
+    expect((await call("GET", "/v1/devices", { token: device.token })).devices).toHaveLength(2);
+  });
+
+  it("refuses a repeat while a pairing candidate is pending", async () => {
+    const device = await setupFirstDevice();
+    const candidate = new TestDevice();
+    const { pair_id } = await call("POST", "/v1/pair/offer", { token: device.token, body: {} });
+    await call("POST", "/v1/pair/accept", { body: candidate.pairRequest(pair_id, crypto.getRandomValues(new Uint8Array(32))) });
+    await expectError(api("POST", "/v1/setup", { body: { ...setupTokenBody(), ...device.keys } }), 409, "conflict");
   });
 
   it("still accepts the right token after many wrong ones", async () => {

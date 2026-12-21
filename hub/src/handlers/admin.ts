@@ -5,9 +5,9 @@ import { ok, type Handler } from "../call";
 import { jurisdictionOf, setupTokenOf } from "../config";
 import { HttpError } from "../errors";
 import { deviceIdFor } from "../ids";
-import { insertDevice } from "../store/devices";
+import { insertDevice, setTokenHash, type DeviceRow } from "../store/devices";
 import { SETUP_FINGERPRINT_KEY, isClaimed, setMeta } from "../store/meta";
-import { b64encode } from "../encoding";
+import { b64decode, b64encode } from "../encoding";
 import { mintToken, setupFingerprint, setupTokenMatches, tokenHash } from "../token";
 import { expectB64, expectKeys, expectObject, expectString, readJson } from "../validate";
 
@@ -31,21 +31,36 @@ async function checkSetupToken(env: Env, presented: unknown): Promise<void> {
   if (!(await setupTokenMatches(setupTokenOf(env), token))) throw new HttpError("forbidden", "wrong setup token");
 }
 
+/**
+ * The device that claimed the Hub, when it is still the Hub's only device and has these keys
+ * (SPEC §6): a setup whose response was lost may be repeated by it.
+ */
+function repeatOf(sql: SqlStorage, signPub: string, kxPub: string): DeviceRow | null {
+  const rows = sql.exec<DeviceRow>("SELECT * FROM devices LIMIT 2").toArray();
+  const only = rows.length === 1 ? rows[0]! : null;
+  return only?.status === "active" && only.sign_pub === signPub && only.kx_pub === kxPub ? only : null;
+}
+
 export const setup: Handler = async ({ hub, request, now }) => {
   const body = expectObject(await readJson(request), "body");
   expectKeys(body, "body", ["setup_token", "sign_pub", "kx_pub"]);
-  if (isClaimed(hub.sql)) throw new HttpError("conflict", "setup was already done");
   await checkSetupToken(hub.env, body.setup_token);
-  const signPub = expectB64(body.sign_pub, "sign_pub", 32);
-  const kxPub = expectB64(body.kx_pub, "kx_pub", 32);
+  const signPub = b64encode(expectB64(body.sign_pub, "sign_pub", 32));
+  const kxPub = b64encode(expectB64(body.kx_pub, "kx_pub", 32));
+  if (isClaimed(hub.sql) && !repeatOf(hub.sql, signPub, kxPub)) throw new HttpError("conflict", "setup was already done");
 
-  const deviceId = await deviceIdFor(signPub);
+  const deviceId = await deviceIdFor(b64decode(signPub)!);
   const token = await mintToken(setupTokenOf(hub.env), deviceId);
   const hash = await tokenHash(token);
-  // Re-check after the awaits above: a concurrent setup may have won.
-  if (isClaimed(hub.sql)) throw new HttpError("conflict", "setup was already done");
-  insertDevice(hub.sql, { id: deviceId, status: "active", signPub: b64encode(signPub), kxPub: b64encode(kxPub), tokenHash: hash, now });
+  const fingerprint = await setupFingerprint(setupTokenOf(hub.env));
+  // Re-check after the awaits above: a concurrent setup or pairing may have changed the Hub.
+  if (isClaimed(hub.sql)) {
+    if (!repeatOf(hub.sql, signPub, kxPub)) throw new HttpError("conflict", "setup was already done");
+    setTokenHash(hub.sql, deviceId, hash);
+    return ok({ device_id: deviceId, token });
+  }
+  insertDevice(hub.sql, { id: deviceId, status: "active", signPub, kxPub, tokenHash: hash, now });
   setMeta(hub.sql, "claimed", "1");
-  setMeta(hub.sql, SETUP_FINGERPRINT_KEY, await setupFingerprint(setupTokenOf(hub.env)));
+  setMeta(hub.sql, SETUP_FINGERPRINT_KEY, fingerprint);
   return ok({ device_id: deviceId, token });
 };

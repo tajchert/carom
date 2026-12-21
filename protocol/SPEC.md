@@ -497,7 +497,7 @@ Errors use the form `{"error": {"code": "snake_case", "message": "…"}}`, with 
 | Method + path | Auth | Request → Response |
 |---|---|---|
 | `GET /v1/info` | none | → `{name:"carom-hub", protocol:1, version, setup_done, jurisdiction}`. `jurisdiction` is `"eu"` or `null`. |
-| `POST /v1/setup` | none | `{setup_token, sign_pub, kx_pub}` → `{device_id, token}`. Only works once. |
+| `POST /v1/setup` | none | `{setup_token, sign_pub, kx_pub}` → `{device_id, token}`. Only works once, except for the repeat below. |
 | `PUT /v1/keyring` | device | `{kv, by, boxes, sig}` → `{}`, or 409 with `{kv: newest}` if `kv` is not newest+1 |
 | `GET /v1/keyring?have=N` | device | → `{versions:[{kv, by, sig, boxes:{id:{epk,ct}}}]}` with every box of each newer version |
 | `POST /v1/pair/offer` | device | `{}` → `{pair_id, expires_at}` (5 minutes) |
@@ -586,6 +586,14 @@ The `SETUP_TOKEN` Worker secret must be at least 32 characters, otherwise setup 
 It is compared in constant time against its SHA-256. Once setup succeeds, `claimed=1` is
 stored, together with a fingerprint of the secret:
 `b64(SHA-256(lp("carom/v1/setup-fingerprint") || lp(UTF8(SETUP_TOKEN))))`.
+
+A setup whose response was lost may be repeated. `POST /v1/setup` repeated with the same setup
+token and the same `sign_pub` (and `kx_pub`) as the device that claimed the Hub, while that
+device is the Hub's only device, succeeds again with a normal setup response. The newly issued
+token replaces the old one, which stops working. Any other setup on a claimed Hub answers
+`409 conflict`, including a repeat once a second device exists or a pairing candidate is
+pending. So a first device persists its keys and the setup token before calling setup, retries
+with them after a network error, and deletes the setup token once it has its token.
 
 There is no reset route. Resetting the Hub means changing the `SETUP_TOKEN` secret (the
 `carom-hub reset` command, or the Cloudflare dashboard), which needs the owner's Cloudflare

@@ -75,3 +75,7 @@ export function setRecord(sql: SqlStorage, id: string, record: string): void {
 export function setCursor(sql: SqlStorage, id: string, cursor: number): void {
   sql.exec("UPDATE devices SET cursor = ? WHERE id = ?", cursor, id);
 }
+
+export function setTokenHash(sql: SqlStorage, id: string, tokenHash: string): void {
+  sql.exec("UPDATE devices SET token_hash = ? WHERE id = ?", tokenHash, id);
+}
