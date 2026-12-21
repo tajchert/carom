@@ -1,6 +1,6 @@
 {
   "name": "carom-hub",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Carom Hub: Cloudflare Worker + Durable Object that relays end-to-end encrypted notifications and clipboard between your devices",
   "type": "module",
   "files": [

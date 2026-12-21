@@ -4,11 +4,11 @@ All notable changes to Carom are listed here. Versions apply to the whole projec
 the Mac app and the Hub are released together under one `vX.Y.Z` tag. Mac-only updates use a
 `macos-vX.Y.Z` tag and leave the Android app and Hub versions unchanged.
 
-## [1.2.0] - 2026-12-21
+## [1.2.1] - 2026-12-21
 
 A reliability release: fewer lost or repeated messages, safer keys, and less work in the
 background. Update the Hub first (`carom-hub deploy`), then the apps. The Hub update changes its
-storage and can't be rolled back to an older version.
+storage and can't be rolled back to an older version. (1.2.0 was tagged but never published.)
 
 ### 💻 Mac app
 
