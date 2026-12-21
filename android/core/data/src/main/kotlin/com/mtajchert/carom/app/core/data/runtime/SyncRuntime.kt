@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -75,16 +76,7 @@ class ForegroundSync @Inject constructor(
     override fun onStart(owner: LifecycleOwner) {
         if (job?.isActive == true) return
         job = scope.launch {
-            // The socket session below retries on its own; a failed catch-up must not stop it.
-            try {
-                sync.flushOutbox()
-                sync.refreshDirectory()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                log.log("foreground_catch_up_failed", e.javaClass.simpleName)
-            }
-            ForegroundSocketSession(sync, state, connect = opener::open, log = log).run()
+            foregroundRound(sync, log) { ForegroundSocketSession(sync, state, connect = opener::open, log = log).run() }
         }
     }
 
@@ -92,6 +84,26 @@ class ForegroundSync @Inject constructor(
         job?.cancel()
         job = null
     }
+}
+
+/**
+ * Opens the live socket ([session]) without waiting for the catch-up: sending what is queued and
+ * refreshing the directory. A message that arrives first and needs the refresh is held back and
+ * redelivered rather than dropped (`DefaultCaromSync`), so the order does not matter.
+ */
+internal suspend fun foregroundRound(sync: CaromSync, log: SyncLog, session: suspend () -> Unit) = coroutineScope {
+    launch {
+        // The socket session retries on its own; a failed catch-up must not stop it.
+        try {
+            sync.flushOutbox()
+            sync.refreshDirectory()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.log("foreground_catch_up_failed", e.javaClass.simpleName)
+        }
+    }
+    session()
 }
 
 /** Logs an uncaught exception by class name only, instead of crashing the process. */
