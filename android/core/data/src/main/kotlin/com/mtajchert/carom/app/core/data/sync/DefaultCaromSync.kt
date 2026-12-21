@@ -112,6 +112,15 @@ class DefaultCaromSync(
     /** Lowest seq that must be redelivered; nothing at or past it is acked until a fetch re-reads it. */
     private var redeliverFrom: Long? = null
 
+    /** Bumped whenever this engine changes the directory or the group keys; a cached [ReceiveBatch] is rebuilt then. */
+    private val trustGeneration = AtomicInteger()
+
+    /** What receiving needs from the vault, the directory and the sync state, read once per batch. Guarded by receiveLock. */
+    private var batch: ReceiveBatch? = null
+
+    /** When `lastSyncAt` was last written for a live frame; the write is throttled to [LAST_SYNC_WRITE_MS]. */
+    private var lastSyncWrittenAt = 0L
+
     /** Handler attempts per msg_id that failed for a transient reason (IO, SQLite). */
     private val handlerAttempts = mutableMapOf<String, Int>()
 
@@ -417,6 +426,7 @@ class DefaultCaromSync(
         seen.prune(now - Protocol.Limits.SEEN_RETENTION_MS)
         outbox.prune(now)
         syncState.setLastSyncAt(now)
+        lastSyncWrittenAt = now
         statusFlow.value = ConnectionStatus.IDLE
         // A removal seen earlier may now be past its grace period: check the keyring once, then flag it.
         if (syncState.pendingRemovals().any { now - it.detectedAt >= REMOVAL_GRACE_MS }) {
@@ -429,7 +439,11 @@ class DefaultCaromSync(
 
     override suspend fun process(messages: List<HubMessage>): Long? = receiveLock.withLock {
         val outcome = processLocked(messages)
-        if (outcome.maxSeq != null) syncState.setLastSyncAt(clock.now())
+        val now = clock.now()
+        if (outcome.maxSeq != null && now - lastSyncWrittenAt >= LAST_SYNC_WRITE_MS) {
+            syncState.setLastSyncAt(now)
+            lastSyncWrittenAt = now
+        }
         outcome.maxSeq
     }
 
@@ -440,6 +454,15 @@ class DefaultCaromSync(
         if (session() == null) return ProcessOutcome(null, 0, 0) // not paired or refused: do not ack
         val sorted = messages.sortedBy { it.seq }
 
+        batch = null
+        try {
+            return processSorted(sorted)
+        } finally {
+            batch = null
+        }
+    }
+
+    private suspend fun processSorted(sorted: List<HubMessage>): ProcessOutcome {
         val firstPass = sorted.map { it to receiveOne(it) }
         var retried: List<Pair<HubMessage, Outcome<*, ReceiveError>?>> = emptyList()
         var refreshFailed = false
@@ -466,21 +489,21 @@ class DefaultCaromSync(
      * when the handler failed for a transient reason and the message must be redelivered.
      */
     private suspend fun receiveOne(message: HubMessage): Outcome<*, ReceiveError>? {
-        val contents = vault.load()
+        val b = receiveBatch()
+        val contents = b.contents
         val identity = contents.identity ?: return Outcome.Err(ReceiveError.NOT_ADDRESSED)
-        val trusted = directory.all().mapNotNull { e -> e.record?.let { e.id to B64.decode(it.signPub) } }.toMap()
         val ctx = ReceiveContext(
             selfId = identity.deviceId,
-            directory = trusted,
-            keys = contents.keysByKv,
+            directory = b.trusted,
+            keys = b.keys,
             now = clock.now(),
             hasSeen = { id -> id in seen.seenAmong(listOf(id)) },
-            knownTypes = knownTypes.toSet(),
-            lastClipboardTs = syncState.lastClipboardTs(),
+            knownTypes = b.knownTypes,
+            lastClipboardTs = b.lastClipboardTs,
             originalRecipients = { id -> outbox.get(id)?.takeIf { it.state == OutboxState.SENT }?.recipients },
         )
         val result = Receiver.receive(message.envelope, ctx).let { r ->
-            if (r is Outcome.Ok && !replyMatchesOriginal(r.value, identity, contents.keysByKv)) {
+            if (r is Outcome.Ok && !replyMatchesOriginal(r.value, identity, b.keys)) {
                 Outcome.Err(ReceiveError.REPLY_NOT_ALLOWED)
             } else {
                 r
@@ -506,11 +529,32 @@ class DefaultCaromSync(
                 }
                 handlerAttempts.remove(msgId)
                 seen.markSeen(received.envelope.msgId, clock.now())
-                if (received.payload.type == MessageTypes.CLIPBOARD_SET) syncState.setLastClipboardTs(received.payload.ts)
+                if (received.payload.type == MessageTypes.CLIPBOARD_SET) {
+                    syncState.setLastClipboardTs(received.payload.ts)
+                    b.lastClipboardTs = received.payload.ts
+                }
             }
             is Outcome.Err -> log.log("receive_dropped", "${result.error.code} seq=${message.seq}")
         }
         return result
+    }
+
+    private class ReceiveBatch(
+        val generation: Int,
+        val contents: VaultContents,
+        val trusted: Map<String, ByteArray>,
+        val knownTypes: Set<String>,
+        var lastClipboardTs: Long?,
+    ) {
+        val keys: Map<Long, ByteArray> = contents.keysByKv
+    }
+
+    /** The batch context, read again after a directory or keyring change (e.g. the SPEC §3.3 refresh). */
+    private suspend fun receiveBatch(): ReceiveBatch {
+        val generation = trustGeneration.get()
+        batch?.takeIf { it.generation == generation }?.let { return it }
+        val trusted = directory.all().mapNotNull { e -> e.record?.let { e.id to B64.decode(it.signPub) } }.toMap()
+        return ReceiveBatch(generation, vault.load(), trusted, knownTypes.toSet(), syncState.lastClipboardTs()).also { batch = it }
     }
 
     /**
@@ -581,6 +625,7 @@ class DefaultCaromSync(
         val presentIds = entries.map { it.id }.toSet()
         val removed = previous.filter { it.trusted && it.id !in presentIds && it.id != s.identity.deviceId }
         directory.replace(entries)
+        trustGeneration.incrementAndGet()
         if (removed.isNotEmpty()) noteRemovals(removed, previous)
 
         // The pre-refresh cache still knows the keys of devices that rekeyed and then left.
@@ -773,6 +818,7 @@ class DefaultCaromSync(
                 is Outcome.Ok -> {
                     val now = clock.now()
                     vault.update { it.withGroupKey(opened.value.kv, opened.value.key, now).prunedGroupKeys(now) }
+                    trustGeneration.incrementAndGet()
                     val verified = VerifiedKeyring(version.kv, version.by, version.boxes.keys)
                     syncState.setVerifiedKeyring(verified)
                     explainRemovals(verified, signers)
@@ -821,6 +867,7 @@ class DefaultCaromSync(
         }
         val now = clock.now()
         vault.update { it.withGroupKey(kv, newKey, now).prunedGroupKeys(now) }
+        trustGeneration.incrementAndGet()
         val verified = VerifiedKeyring(kv, s.identity.deviceId, members.map { it.id }.toSet())
         syncState.setVerifiedKeyring(verified)
         explainRemovals(verified, emptyList())
@@ -947,6 +994,7 @@ class DefaultCaromSync(
             directory.replace(
                 entries.map { if (it.id == record.id) it.copy(record = record, recordKv = s.key.kv) else it },
             )
+            trustGeneration.incrementAndGet()
             true
         } catch (e: HubException) {
             failed(e)
@@ -974,9 +1022,11 @@ class DefaultCaromSync(
         outbox.clear()
         seen.clear()
         directory.clear()
+        trustGeneration.incrementAndGet()
         syncState.clear()
         localStateWiper.wipe()
         revokedHere.clear()
+        lastSyncWrittenAt = 0L
         redeliverFrom = null
         handlerAttempts.clear()
         statusFlow.value = ConnectionStatus.NOT_SET_UP
@@ -1010,6 +1060,7 @@ class DefaultCaromSync(
         private const val MAX_FETCH_PAGES = 50
         private const val MAX_RESEALS = 3
         private const val MAX_HANDLER_ATTEMPTS = 3
+        private const val LAST_SYNC_WRITE_MS = 60_000L
         private const val RETRY_BASE_MS = 15_000L
         private const val RETRY_MAX_MS = 30 * 60_000L
 

@@ -48,6 +48,12 @@ class TestDevice(val name: String, val kind: DeviceKind, val hub: FakeHub, val c
     val outbox = InMemoryOutboxStore()
     val seen = InMemorySeenMessageStore()
     val directory = InMemoryDirectoryStore()
+
+    /** Calls to [DirectoryStore.all] made by the engine. */
+    var directoryReads = 0
+    private val countingDirectory = object : DirectoryStore by directory {
+        override suspend fun all(): List<DirectoryEntry> = directory.all().also { directoryReads++ }
+    }
     val state = InMemorySyncState()
     val handlers = MessageTypes.ALL.associateWith { RecordingHandler(it) }
     var wipedLocalState = false
@@ -82,7 +88,7 @@ class TestDevice(val name: String, val kind: DeviceKind, val hub: FakeHub, val c
         hubProvider = hubProvider,
         outbox = outbox,
         seen = seen,
-        directory = directory,
+        directory = countingDirectory,
         syncState = state,
         handlers = handlers.values.toSet(),
         profileProvider = { LocalDeviceProfile(name, kind, if (kind == DeviceKind.PHONE) "android" else "macos", "1.0.0", receive, withheldCaps) },

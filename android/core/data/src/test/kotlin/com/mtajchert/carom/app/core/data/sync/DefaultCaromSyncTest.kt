@@ -145,6 +145,37 @@ class DefaultCaromSyncTest {
     }
 
     @Test
+    fun `a batch reads the directory once`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        repeat(5) { phone.sync.send(MessageTypes.NOTIFICATION_POSTED, posted("n$it")) }
+
+        mac.directoryReads = 0
+        assertEquals(FetchResult.Fetched(handled = 5, dropped = 0), mac.sync.fetchMessages())
+        assertEquals(1, mac.directoryReads)
+    }
+
+    @Test
+    fun `live frames write the last sync time at most once a minute`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        repeat(3) { phone.sync.send(MessageTypes.NOTIFICATION_POSTED, posted("n$it")) }
+        val frames = mac.rawClient().messages(10).messages
+
+        mac.sync.process(listOf(frames[0]))
+        val first = mac.state.lastSyncAt
+        assertNotNull(first)
+        h.clock.advance(1_000)
+        mac.sync.process(listOf(frames[1]))
+        assertEquals(first, mac.state.lastSyncAt)
+        h.clock.advance(60_000)
+        mac.sync.process(listOf(frames[2]))
+        assertEquals(h.clock.now(), mac.state.lastSyncAt)
+    }
+
+    @Test
     fun `a sent message reports which recipients are online`() = runTest {
         val h = SyncHarness(this)
         val phone = h.setUp()
