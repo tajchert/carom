@@ -15,6 +15,7 @@ enum UserMessages {
     static let notURI = "That isn't a Carom code. Copy the whole carom:// link and try again."
     static let noQRInImage = "No Carom QR code was found in that image."
     static let keysStillUnavailable = "Carom still can't read its keys. Make sure your Mac is unlocked and allow Carom access to its Keychain items."
+    static let setupTokenSpent = "This setup link was used up when the Hub's last device left. Run carom-hub reset on the Hub, then use the new link it prints."
     static let keysResetFailed = "Carom couldn't remove its keys. Unlock your Mac and try again."
     static let keysDeleteRefused = "The Keychain refused to delete Carom's keys. Unlock your Mac and try again, or delete the items named \"com.mtajchert.carom.mac.secrets\" in Keychain Access, then choose Reset."
     static func keysUnavailable(_ problem: StoredIdentityProblem) -> String {
@@ -98,6 +99,7 @@ enum UserMessages {
                 case 401: return tokenRejected
                 case 403: return "The Hub refused the setup token. Use the code printed by your latest deploy."
                 case 404, 410: return "This code was already used or has expired. Show a new one."
+                case 409 where api.setupTokenSpent: return setupTokenSpent
                 case 409: return "This Hub is already set up. Join from a device that's already paired."
                 case 429: return "Too many attempts. Wait a while and try again."
                 case 503: return "The Hub isn't ready. Check its SETUP_TOKEN secret and deploy again."

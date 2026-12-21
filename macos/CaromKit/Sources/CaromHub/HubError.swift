@@ -66,6 +66,11 @@ public struct HubAPIError: Sendable, Equatable {
     public var hubTime: Int? { clockSkew ? body["hub_time"]?.safeInt : nil }
     /// `409 {"kv": n}` on `PUT /v1/keyring`: the Hub's newest keyring version.
     public var keyringKv: Int? { body["kv"]?.safeInt }
+    /// The machine-readable `reason` some errors carry.
+    public var reason: String? { body["reason"]?.stringValue }
+    /// `409 {"reason": "setup_token_spent"}` on `POST /v1/setup`: the Hub's last device left and
+    /// the setup token works again only after `carom-hub reset` deploys a new one.
+    public var setupTokenSpent: Bool { status == 409 && reason == "setup_token_spent" }
 }
 
 public enum HubError: Error, Sendable, Equatable {

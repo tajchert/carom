@@ -344,6 +344,26 @@ struct HubClientTests {
         }
     }
 
+    @Test func setupConflictCarriesTheSpentReason() async throws {
+        StubProtocol.install { _ in
+            .status(409, #"{"error":{"code":"conflict","message":"x"},"reason":"setup_token_spent"}"#)
+        }
+        do {
+            _ = try await client(token: nil).setup(setupToken: "t", signPub: Data(count: 32), kxPub: Data(count: 32))
+            Issue.record("expected an error")
+        } catch {
+            #expect(error.apiError?.reason == "setup_token_spent")
+            #expect(error.apiError?.setupTokenSpent == true)
+        }
+        StubProtocol.install { _ in .status(409, #"{"error":{"code":"conflict","message":"x"}}"#) }
+        do {
+            _ = try await client(token: nil).setup(setupToken: "t", signPub: Data(count: 32), kxPub: Data(count: 32))
+            Issue.record("expected an error")
+        } catch {
+            #expect(error.apiError?.setupTokenSpent == false)
+        }
+    }
+
     @Test func keyringConflictCarriesTheHubKv() async throws {
         StubProtocol.install { _ in .status(409, #"{"error":{"code":"conflict","message":"x"},"kv":4}"#) }
         do {

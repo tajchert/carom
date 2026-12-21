@@ -1,5 +1,6 @@
 import CaromProtocol
 import CaromDesktop
+import CaromHub
 import CaromStore
 import Foundation
 import Testing
@@ -149,6 +150,14 @@ struct MessageTests {
         #expect(UserMessages.sent(to: ["Pixel"], onlyPhones: true)
                 == "Sent to Pixel. It arrives when Carom is opened on your phone.")
         #expect(UserMessages.arrivesWhenOpened(on: ["Pixel"]) == "Arrives when Carom is opened on Pixel.")
+    }
+
+    @Test func spentSetupTokenHasItsOwnMessage() {
+        let spent = HubError.api(HubAPIError(status: 409, code: .conflict, message: "x",
+                                             body: .object(["reason": .string("setup_token_spent")])))
+        #expect(UserMessages.describe(spent) == UserMessages.setupTokenSpent)
+        let claimed = HubError.api(HubAPIError(status: 409, code: .conflict, message: "x"))
+        #expect(UserMessages.describe(claimed) == "This Hub is already set up. Join from a device that's already paired.")
     }
 
     @Test func qrRoundTrip() throws {
