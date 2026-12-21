@@ -234,6 +234,25 @@ class OkHttpHubClientTest {
     }
 
     @Test
+    fun `only the hub's own 403 is final`() = runTest {
+        server.enqueue(json(403, """{"error":{"code":"forbidden","message":"pending"}}"""))
+        try {
+            client.devices()
+            fail()
+        } catch (e: HubException.Http) {
+            assertFalse(e.isRetryable)
+        }
+        server.enqueue(MockResponse.Builder().code(403).body("<html>blocked</html>").build())
+        try {
+            client.devices()
+            fail()
+        } catch (e: HubException.Http) {
+            assertEquals(HubErrorCode.FORBIDDEN, e.code)
+            assertTrue(e.isRetryable)
+        }
+    }
+
+    @Test
     fun `network failures are typed`() = runTest {
         server.close()
         try {

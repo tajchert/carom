@@ -62,9 +62,15 @@ sealed class HubException(message: String, cause: Throwable? = null) : IOExcepti
         val hubTime: Long?
             get() = (body?.get("hub_time") as? JsonPrimitive)?.longOrNull
 
+        /** True when the body carries the SPEC §6 `error` object, so the Hub itself answered (not a proxy). */
+        val fromHub: Boolean
+            get() = body?.get("error") is JsonObject
+
         val isRetryable: Boolean
             get() = status >= 500 ||
                 (status == 401 && code != HubErrorCode.UNAUTHORIZED) ||
+                // A proxy or WAF block may lift; only the Hub's own 403 is final.
+                (status == 403 && !fromHub) ||
                 (code == HubErrorCode.RATE_LIMITED && full.isEmpty() && !isQuotaExceeded)
     }
 
