@@ -70,6 +70,22 @@ class FileSecretVaultTest {
     }
 
     @Test
+    fun `authentic data in an unknown format is kept and reported as unavailable`() = scope.runTest {
+        val aad = "carom/android/vault/v1".encodeToByteArray()
+        file.parentFile!!.mkdirs()
+        for (plaintext in listOf("""{"v":2,"token":"t"}""", "not json")) {
+            file.writeBytes(cipher.encrypt(plaintext.encodeToByteArray(), aad))
+            val before = file.readBytes()
+            try {
+                vault().load()
+                fail("expected VaultUnavailableException")
+            } catch (_: VaultUnavailableException) {
+            }
+            assertTrue(file.readBytes().contentEquals(before))
+        }
+    }
+
+    @Test
     fun `a vault that cannot be decrypted is discarded so the app onboards again`() = scope.runTest {
         vault().update { it.copy(deviceToken = "t") }
         val restored = vault(SoftwareCipher()) // a different key, as after a restore

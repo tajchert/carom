@@ -13,7 +13,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
@@ -93,6 +92,8 @@ class FileSecretVault(
                 val loaded = withContext(ioDispatcher) { read() }
                 state.value = loaded
                 return loaded
+            } catch (e: VaultUnavailableException) {
+                throw e
             } catch (e: VaultUnreadableException) {
                 last = e
             } catch (e: GeneralSecurityException) {
@@ -120,7 +121,8 @@ class FileSecretVault(
 
     /**
      * Transient Keystore and IO errors propagate, and so does a missing key (the caller decides);
-     * only provably unusable data is discarded.
+     * only provably unusable data is discarded. Authentic data this build cannot decode (a newer
+     * format) is kept and reported as unavailable, without retrying.
      */
     private fun read(): VaultContents {
         if (!file.exists()) return VaultContents()
@@ -135,14 +137,13 @@ class FileSecretVault(
         }
         return try {
             decode(plaintext.decodeToString())
-        } catch (_: SerializationException) {
-            unusable()
-        } catch (_: IllegalArgumentException) {
-            unusable()
+        } catch (e: IllegalArgumentException) {
+            // Also covers SerializationException. The tag passed, so this is our data: never discard it.
+            throw VaultUnavailableException(e)
         }
     }
 
-    /** The data cannot be opened (restored copy, lost Keystore key, corruption): start over. */
+    /** The data cannot be opened (restored copy, invalidated Keystore key, tampering): start over. */
     private fun unusable(): VaultContents {
         file.delete()
         return VaultContents()
