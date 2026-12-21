@@ -81,6 +81,9 @@ describe("POST /v1/messages + GET /v1/messages + acks", () => {
     const { a, b } = await trio();
     const envelope = JSON.stringify({ p: "x".repeat(MAX_ENVELOPE_BYTES - 16) });
     const seqs = await fillQueue(a, [b.id], 30, envelope);
+    // Reading stops at the first row that does not fit, not after limit + 1 rows.
+    const firstPage = await measureSql(() => inbox(b));
+    expect(firstPage.rowsRead).toBeLessThan(20);
     const seen: number[] = [];
     for (;;) {
       const page = await inbox(b);

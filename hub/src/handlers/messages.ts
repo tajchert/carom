@@ -115,17 +115,21 @@ export const fetchMessages: Handler = (call) => {
   const { hub, now } = call;
   const caller = callerOf(call);
   const limit = parseIntParam(call.url.searchParams.get("limit"), "limit", DEFAULT_FETCH_LIMIT, 1, MAX_FETCH_LIMIT);
-  const rows = unackedFor(hub.sql, caller.id, caller.cursor, now, limit + 1).toArray();
-  // Envelopes are stored as JSON text; splice them in instead of re-parsing.
+  // Envelopes are stored as JSON text; splice them in instead of re-parsing. Stops at the first row
+  // that does not fit, so no more rows are read than returned plus one.
   const items: string[] = [];
   let bytes = 0;
-  for (const r of rows.slice(0, limit)) {
+  let more = false;
+  for (const r of unackedFor(hub.sql, caller.id, caller.cursor, now, limit + 1)) {
     const item = `{"seq":${r.seq},"envelope":${r.envelope}}`;
-    if (items.length > 0 && bytes + item.length > WS_PAGE_BYTES) break;
+    if (items.length === limit || (items.length > 0 && bytes + item.length > WS_PAGE_BYTES)) {
+      more = true;
+      break;
+    }
     items.push(item);
     bytes += item.length;
   }
-  return new Response(`{"messages":[${items.join(",")}],"more":${rows.length > items.length}}`, {
+  return new Response(`{"messages":[${items.join(",")}],"more":${more}}`, {
     headers: { "content-type": "application/json" },
   });
 };

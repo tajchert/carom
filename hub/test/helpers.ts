@@ -341,13 +341,16 @@ export async function measureSql(fn: () => Promise<unknown>): Promise<SqlCost> {
   } finally {
     await runInDurableObject(hubStub(), () => restore());
   }
-  let rowsRead = 0;
-  let rowsWritten = 0;
-  for (const c of cursors) {
-    rowsRead += c.rowsRead;
-    rowsWritten += c.rowsWritten;
-  }
-  return { rowsRead, rowsWritten };
+  // Read inside the object: a cursor the Hub stopped iterating early is still bound to it.
+  return runInDurableObject(hubStub(), () => {
+    let rowsRead = 0;
+    let rowsWritten = 0;
+    for (const c of cursors) {
+      rowsRead += c.rowsRead;
+      rowsWritten += c.rowsWritten;
+    }
+    return { rowsRead, rowsWritten };
+  });
 }
 
 /**
