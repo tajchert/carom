@@ -76,6 +76,7 @@ class SettingsActions(
     val onPauseChanged: (Boolean) -> Unit = {},
     val onOnlyWhenLockedChanged: (Boolean) -> Unit = {},
     val onLeaveHub: () -> Unit = {},
+    val onForgetHub: () -> Unit = {},
     val onMessageShown: () -> Unit = {},
 )
 
@@ -106,6 +107,7 @@ fun SettingsScreen(
             onPauseChanged = viewModel::setForwardingPaused,
             onOnlyWhenLockedChanged = viewModel::setForwardOnlyWhenLocked,
             onLeaveHub = viewModel::leaveHub,
+            onForgetHub = viewModel::forgetHub,
             onMessageShown = viewModel::messageShown,
         ),
     )
@@ -115,6 +117,7 @@ fun SettingsScreen(
 fun SettingsContent(state: SettingsUiState, actions: SettingsActions, modifier: Modifier = Modifier) {
     var renaming by rememberSaveable { mutableStateOf(false) }
     var confirmLeave by rememberSaveable { mutableStateOf(false) }
+    var confirmForget by rememberSaveable { mutableStateOf(false) }
     var showLicenses by rememberSaveable { mutableStateOf(false) }
 
     CaromSimpleScreen(title = stringResource(R.string.feature_settings_title), onBack = actions.onBack, modifier = modifier) {
@@ -213,6 +216,15 @@ fun SettingsContent(state: SettingsUiState, actions: SettingsActions, modifier: 
             ) {
                 Text(stringResource(R.string.feature_settings_leave))
             }
+            if (state.canForgetHub) {
+                TextButton(
+                    onClick = { confirmForget = true },
+                    enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.feature_settings_forget), color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
 
@@ -238,6 +250,20 @@ fun SettingsContent(state: SettingsUiState, actions: SettingsActions, modifier: 
                 }) { Text(stringResource(R.string.feature_settings_leave_confirm), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text(stringResource(R.string.feature_settings_cancel)) } },
+        )
+    }
+    if (confirmForget) {
+        AlertDialog(
+            onDismissRequest = { confirmForget = false },
+            title = { Text(stringResource(R.string.feature_settings_forget_title)) },
+            text = { Text(stringResource(R.string.feature_settings_forget_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmForget = false
+                    actions.onForgetHub()
+                }) { Text(stringResource(R.string.feature_settings_forget_confirm), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text(stringResource(R.string.feature_settings_cancel)) } },
         )
     }
     if (showLicenses) {

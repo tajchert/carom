@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -56,6 +57,7 @@ class SettingsViewModelTest {
             RemoveDeviceUseCase(sync),
             SetActionsFromMacUseCase(prefs, sync),
             codeForwarding,
+            sync,
             appVersion = "1.2.3",
         )
     }
@@ -83,6 +85,22 @@ class SettingsViewModelTest {
         assertTrue(viewModel.uiState.value.forwardingPaused)
         assertTrue(viewModel.uiState.value.forwardOnlyWhenLocked)
         assertEquals(1, sync.published)
+    }
+
+    @Test
+    fun `after leaving failed, forgetting the hub wipes locally and closes`() = runTest {
+        collectState()
+        assertFalse(viewModel.uiState.value.canForgetHub)
+        sync.nextRevokeResult = RevokeResult.Failed(retryable = true)
+        viewModel.leaveHub()
+        assertTrue(viewModel.uiState.value.canForgetHub)
+        // Still offered after the message is dismissed.
+        viewModel.messageShown()
+        assertTrue(viewModel.uiState.value.canForgetHub)
+
+        viewModel.forgetHub()
+        assertEquals(1, sync.wipes)
+        assertTrue(viewModel.uiState.value.left)
     }
 
     @Test

@@ -60,3 +60,8 @@ fun SettingsActionsAlwaysScreenshotTest() = Settings(paired.copy(actionsFromMac 
 @Preview(name = "Phone off", showBackground = true, widthDp = 412, heightDp = 1500, apiLevel = 36)
 @Composable
 fun SettingsActionsOffScreenshotTest() = Settings(paired.copy(actionsFromMac = ActionsFromMac.OFF))
+
+@PreviewTest
+@Preview(name = "Phone leave failed", showBackground = true, widthDp = 412, heightDp = 1720, apiLevel = 36)
+@Composable
+fun SettingsLeaveFailedScreenshotTest() = Settings(paired.copy(message = SettingsMessage.LEAVE_FAILED, canForgetHub = true))

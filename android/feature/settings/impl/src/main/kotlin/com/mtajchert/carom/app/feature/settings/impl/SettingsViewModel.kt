@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.mtajchert.carom.app.core.data.repository.SessionRepository
 import com.mtajchert.carom.app.core.data.repository.UserPreferencesRepository
 import com.mtajchert.carom.app.core.data.sync.AndroidDeviceProfileProvider
+import com.mtajchert.carom.app.core.data.sync.CaromSync
 import com.mtajchert.carom.app.core.data.sync.LocalDeviceProfileProvider
 import com.mtajchert.carom.app.core.domain.RemoveDeviceUseCase
 import com.mtajchert.carom.app.core.domain.RemoveOutcome
@@ -48,6 +49,8 @@ data class SettingsUiState(
     val codeForwarding: CodeForwardingState = CodeForwardingState.UNSUPPORTED,
     val busy: Boolean = false,
     val message: SettingsMessage? = null,
+    /** Leaving failed (the Hub may be gone): offer to forget it on this phone only. */
+    val canForgetHub: Boolean = false,
     /** This device left its Hub; the screen should close. */
     val left: Boolean = false,
 )
@@ -61,10 +64,16 @@ class SettingsViewModel @Inject constructor(
     private val removeDevice: RemoveDeviceUseCase,
     private val setActionsFromMac: SetActionsFromMacUseCase,
     private val codeForwardingAccess: CodeForwardingAccess,
+    private val sync: CaromSync,
     @param:Named(AndroidDeviceProfileProvider.APP_VERSION) private val appVersion: String,
 ) : ViewModel() {
 
-    private data class Transient(val busy: Boolean = false, val message: SettingsMessage? = null, val left: Boolean = false)
+    private data class Transient(
+        val busy: Boolean = false,
+        val message: SettingsMessage? = null,
+        val left: Boolean = false,
+        val canForget: Boolean = false,
+    )
 
     private val transient = MutableStateFlow(Transient())
 
@@ -90,6 +99,7 @@ class SettingsViewModel @Inject constructor(
             appVersion = appVersion,
             busy = t.busy,
             message = t.message,
+            canForgetHub = t.canForget,
             left = t.left,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState(appVersion = appVersion))
@@ -131,10 +141,19 @@ class SettingsViewModel @Inject constructor(
         val selfId = uiState.value.deviceId ?: return@work Transient(left = true)
         when (removeDevice(selfId)) {
             RemoveOutcome.LEFT -> Transient(left = true)
-            RemoveOutcome.FAILED -> Transient(message = SettingsMessage.LEAVE_FAILED)
+            RemoveOutcome.FAILED -> Transient(message = SettingsMessage.LEAVE_FAILED, canForget = true)
             // Not reachable for our own id; treat as done.
             RemoveOutcome.REMOVED, RemoveOutcome.REMOVED_REKEY_PENDING -> Transient(left = true)
         }
+    }
+
+    /**
+     * "Forget this Hub on this phone", offered after leaving failed: wipes keys and local state
+     * like a revocation, without telling the Hub, which still lists this device.
+     */
+    fun forgetHub() = work {
+        sync.onRevoked()
+        Transient(left = true)
     }
 
     fun messageShown() = transient.update { it.copy(message = null) }
@@ -148,7 +167,7 @@ class SettingsViewModel @Inject constructor(
             } finally {
                 transient.update { it.copy(busy = false) }
             }
-            transient.value = result
+            transient.update { result.copy(canForget = result.canForget || it.canForget) }
         }
     }
 }

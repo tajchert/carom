@@ -1,5 +1,8 @@
 package com.mtajchert.carom.app.feature.settings.impl
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -35,6 +38,7 @@ class SettingsScreenTest {
     private val onlyLocked = mutableListOf<Boolean>()
     private var apps = 0
     private var left = 0
+    private var forgot = 0
     private val modes = mutableListOf<ActionsFromMac>()
     private val windows = mutableListOf<Int>()
 
@@ -48,6 +52,7 @@ class SettingsScreenTest {
                     onPauseChanged = { paused += it },
                     onOnlyWhenLockedChanged = { onlyLocked += it },
                     onLeaveHub = { left++ },
+                    onForgetHub = { forgot++ },
                     onActionsFromMacChanged = { modes += it },
                     onActionWindowChanged = { windows += it },
                 ),
@@ -83,6 +88,22 @@ class SettingsScreenTest {
         assertEquals(0, left)
         composeRule.onNodeWithText("Leave").performClick()
         assertEquals(1, left)
+    }
+
+    @Test
+    fun forgettingIsOfferedOnlyAfterLeavingFailedAndAsksFirst() {
+        var state by mutableStateOf(paired)
+        composeRule.setContent {
+            CaromTheme { SettingsContent(state = state, actions = SettingsActions(onForgetHub = { forgot++ })) }
+        }
+        assertTrue(composeRule.onAllNodesWithTextCount("Forget this Hub on this phone") == 0)
+        state = paired.copy(message = SettingsMessage.LEAVE_FAILED, canForgetHub = true)
+        composeRule.onNodeWithText("Forget this Hub on this phone").performScrollTo().performClick()
+        composeRule.onNodeWithText("Forget this Hub?").assertIsDisplayed()
+        composeRule.onNodeWithText("still lists this device", substring = true).assertIsDisplayed()
+        assertEquals(0, forgot)
+        composeRule.onNodeWithText("Forget").performClick()
+        assertEquals(1, forgot)
     }
 
     @Test

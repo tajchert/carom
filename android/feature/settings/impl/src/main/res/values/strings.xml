@@ -37,6 +37,10 @@
     <string name="feature_settings_leave_body">This phone is removed from your Hub and its keys are deleted. Your other devices stop sending to it. To use Carom again, pair it again.</string>
     <string name="feature_settings_leave_confirm">Leave</string>
     <string name="feature_settings_leave_failed">Could not reach your Hub. Check your connection and try again.</string>
+    <string name="feature_settings_forget">Forget this Hub on this phone</string>
+    <string name="feature_settings_forget_title">Forget this Hub?</string>
+    <string name="feature_settings_forget_body">This phone could not reach your Hub, so the Hub still lists this device. Forgetting deletes this phone\'s keys and settings for the Hub. If the Hub still exists, remove this phone from Devices on another device.</string>
+    <string name="feature_settings_forget_confirm">Forget</string>
     <string name="feature_settings_section_actions">Actions from Mac</string>
     <string name="feature_settings_actions_off">Off</string>
     <string name="feature_settings_actions_off_summary">Your Mac can\'t tap, reply to or control anything on this phone.</string>
