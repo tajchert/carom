@@ -19,6 +19,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.ProviderException
 import javax.crypto.AEADBadTagException
 
 /** Encrypts the vault file. [AndroidKeystoreCipher] in the app; a software cipher in tests. */
@@ -96,6 +97,13 @@ class FileSecretVault(
                 alwaysMissing = false
                 last = e
             } catch (e: IOException) {
+                alwaysMissing = false
+                last = e
+            } catch (e: ProviderException) {
+                // Android Keystore reports a busy backend this way (wrapping KeyStoreException).
+                alwaysMissing = false
+                last = e
+            } catch (e: IllegalStateException) {
                 alwaysMissing = false
                 last = e
             }

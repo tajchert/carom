@@ -98,6 +98,21 @@ class FileSecretVaultTest {
     }
 
     @Test
+    fun `runtime Keystore exceptions are retried and never delete the vault`() = scope.runTest {
+        vault().update { it.copy(deviceToken = "t") }
+        val flaky = FlakyCipher(cipher, failures = 2) { java.security.ProviderException("keystore busy") }
+        assertEquals("t", vault(flaky).load().deviceToken)
+
+        val broken = vault(FlakyCipher(cipher, failures = Int.MAX_VALUE) { IllegalStateException("keystore locked") })
+        try {
+            broken.load()
+            fail("expected VaultUnavailableException")
+        } catch (_: VaultUnavailableException) {
+        }
+        assertTrue(file.exists())
+    }
+
+    @Test
     fun `a key reported missing once does not discard the vault`() = scope.runTest {
         vault().update { it.copy(deviceToken = "t") }
         val flaky = FlakyCipher(cipher, failures = 1) { VaultUnreadableException("vault key missing") }
