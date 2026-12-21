@@ -62,6 +62,14 @@ sealed class HubException(message: String, cause: Throwable? = null) : IOExcepti
         val hubTime: Long?
             get() = (body?.get("hub_time") as? JsonPrimitive)?.longOrNull
 
+        /** The top-level `reason` field some routes add to the error body. */
+        val reason: String?
+            get() = (body?.get("reason") as? JsonPrimitive)?.content
+
+        /** `409 conflict` on `POST /v1/setup`: the setup token was already used (SPEC §5.4); run `carom-hub reset`. */
+        val isSetupTokenSpent: Boolean
+            get() = status == 409 && reason == "setup_token_spent"
+
         /** True when the body carries the SPEC §6 `error` object, so the Hub itself answered (not a proxy). */
         val fromHub: Boolean
             get() = body?.get("error") is JsonObject

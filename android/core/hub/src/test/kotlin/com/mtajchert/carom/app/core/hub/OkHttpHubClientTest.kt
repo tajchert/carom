@@ -234,6 +234,26 @@ class OkHttpHubClientTest {
     }
 
     @Test
+    fun `a spent setup token is reported`() = runTest {
+        server.enqueue(json(409, """{"error":{"code":"conflict","message":"spent"},"reason":"setup_token_spent"}"""))
+        try {
+            client.setup("s".repeat(32), "signpub", "kxpub")
+            fail()
+        } catch (e: HubException.Http) {
+            assertEquals("setup_token_spent", e.reason)
+            assertTrue(e.isSetupTokenSpent)
+            assertFalse(e.isRetryable)
+        }
+        server.enqueue(json(409, """{"error":{"code":"conflict","message":"claimed"}}"""))
+        try {
+            client.setup("s".repeat(32), "signpub", "kxpub")
+            fail()
+        } catch (e: HubException.Http) {
+            assertFalse(e.isSetupTokenSpent)
+        }
+    }
+
+    @Test
     fun `only the hub's own 403 is final`() = runTest {
         server.enqueue(json(403, """{"error":{"code":"forbidden","message":"pending"}}"""))
         try {
