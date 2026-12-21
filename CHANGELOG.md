@@ -4,6 +4,51 @@ All notable changes to Carom are listed here. Versions apply to the whole projec
 the Mac app and the Hub are released together under one `vX.Y.Z` tag. Mac-only updates use a
 `macos-vX.Y.Z` tag and leave the Android app and Hub versions unchanged.
 
+## [1.2.0] - 2026-12-21
+
+A reliability release: fewer lost or repeated messages, safer keys, and less work in the
+background. Update the Hub first (`carom-hub deploy`), then the apps. The Hub update changes its
+storage and can't be rolled back to an older version.
+
+### 💻 Mac app
+
+- **Keys survive a locked Keychain.** If the Keychain can't be read at launch, Carom retries
+  instead of offering a fresh setup, and no longer treats a refused read as "not set up".
+- **Setup can be retried.** If the answer to a setup is lost, trying again with the same link
+  finishes it instead of leaving a Hub that refuses everyone.
+- **Less background work.** State is written less often, the clipboard is checked once a second
+  and not at all while the Mac is locked or asleep, and images are decoded at the size shown.
+- **Quicker reconnects.** Carom reconnects when the network changes, not only when it comes back,
+  and a VPN interface coming or going no longer drops a working connection.
+- **Tidier notifications.** The panel keeps at most 200 cards, and cards it drops leave
+  Notification Center too.
+- **A clear message for a used-up setup link**, with what to run on the Hub.
+
+### 📱 Android app
+
+- **Notifications aren't missed after a restart.** Ones posted while Carom wasn't listening (a
+  reboot, an app update) are sent when it reconnects, quietly, without alerting on the Mac.
+- **No lost messages on a bad connection.** A message the phone couldn't finish handling is
+  delivered again instead of being dropped, and messages stay in order.
+- **Keys survive a slow Keystore.** A temporary Keystore error no longer erases the pairing or
+  crashes the app; Carom waits and retries.
+- **Setup and pairing can be retried.** A lost answer during setup or Approve no longer leaves the
+  phone half paired; onboarding resumes where it stopped.
+- **"Pair again" only when it's true.** A proxy or network error is retried instead of asking you
+  to pair again, and Settings can forget a Hub that can't be reached.
+- **Less battery and data.** Sending no longer waits behind a queue flush, the live connection
+  opens sooner, idle connections aren't pinged, and app icons load off the main thread.
+
+### ☁️ Hub
+
+- **Setup can be repeated** with the same link and keys until that device's first request, so a
+  lost answer doesn't lock the Hub.
+- **Removing the last device erases the Hub's data.** The old setup link stops working; run
+  `carom-hub reset` for a new one.
+- **Cheaper to run.** Fewer storage rows per message, alarms in 5-minute steps, a 1 MiB cap per
+  page of messages and at most 3 live connections per device.
+- **No rollback.** This version migrates the Hub's storage; older Hub versions can't read it.
+
 ## [1.1.3] - 2026-11-29 (macOS only)
 
 ### 💻 Mac app
