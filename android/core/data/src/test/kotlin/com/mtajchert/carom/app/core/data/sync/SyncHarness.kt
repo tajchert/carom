@@ -49,10 +49,16 @@ class TestDevice(val name: String, val kind: DeviceKind, val hub: FakeHub, val c
     val seen = InMemorySeenMessageStore()
     val directory = InMemoryDirectoryStore()
 
+    /** When set, the engine's [DirectoryStore.all] calls wait for it. */
+    var directoryGate: CompletableDeferred<Unit>? = null
+
     /** Calls to [DirectoryStore.all] made by the engine. */
     var directoryReads = 0
     private val countingDirectory = object : DirectoryStore by directory {
-        override suspend fun all(): List<DirectoryEntry> = directory.all().also { directoryReads++ }
+        override suspend fun all(): List<DirectoryEntry> {
+            directoryGate?.await()
+            return directory.all().also { directoryReads++ }
+        }
     }
     val state = InMemorySyncState()
     val handlers = MessageTypes.ALL.associateWith { RecordingHandler(it) }

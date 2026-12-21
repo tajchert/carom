@@ -395,6 +395,37 @@ class DefaultCaromSyncTest {
     }
 
     @Test
+    fun `a send cancelled while another holds the outbox lock still releases its item`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        h.join(phone, "Mac")
+        h.hub.failures["POST /v1/messages"] = FakeHub.networkFailure()
+        assertTrue(phone.sync.send(MessageTypes.NOTIFICATION_POSTED, posted("older")) is SendResult.Queued)
+        h.clock.advance(60_000)
+        val postGate = CompletableDeferred<Unit>().also { phone.postGate = it }
+        val flush = async { phone.sync.flushOutbox() }
+        runCurrent()
+        val first = async { phone.sync.send(MessageTypes.NOTIFICATION_POSTED, posted("first")) }
+        runCurrent()
+        // The second send holds the outbox lock while it reads the directory.
+        val directoryGate = CompletableDeferred<Unit>().also { phone.directoryGate = it }
+        val second = async { phone.sync.send(MessageTypes.NOTIFICATION_POSTED, posted("second")) }
+        runCurrent()
+
+        first.cancel()
+        runCurrent()
+        phone.directoryGate = null
+        directoryGate.complete(Unit)
+        postGate.complete(Unit)
+        flush.await()
+        assertTrue(second.await() is SendResult.Sent)
+
+        // Still claimed, a flush would skip "first" for good.
+        assertEquals(1, phone.sync.flushOutbox().sent)
+        assertEquals(0, phone.outbox.all.count { it.state == OutboxState.PENDING })
+    }
+
+    @Test
     fun `server errors are retried and other client errors drop the message`() = runTest {
         val h = SyncHarness(this)
         val phone = h.setUp()

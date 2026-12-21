@@ -48,6 +48,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Wipes local, non-secret state (preferences, caches) after a revocation. */
@@ -95,8 +96,11 @@ class DefaultCaromSync(
     /** One poster at a time, so items go out oldest first and no item is posted twice at once. */
     private val postLock = Mutex()
 
-    /** msg_ids a [send] persisted and posts itself; a flush leaves them alone. Guarded by [outboxLock]. */
-    private val claimed = mutableSetOf<String>()
+    /**
+     * msg_ids a [send] persisted and posts itself; a flush leaves them alone. Added under [outboxLock],
+     * released without it so a cancelled send cannot leave one claimed.
+     */
+    private val claimed: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val receiveLock = Mutex()
     private val directoryLock = Mutex()
 
@@ -183,7 +187,7 @@ class DefaultCaromSync(
                 }
             }
         } finally {
-            outboxLock.withLock { claimed -= item.msgId }
+            claimed -= item.msgId
         }
     }
 
