@@ -140,7 +140,11 @@ class FileSecretVault(
         @SerialName("kx_sk") val kxSk: String? = null,
         val token: String? = null,
         val keys: List<StoredKey> = emptyList(),
+        val pending: StoredPending? = null,
     )
+
+    @Serializable
+    private data class StoredPending(val hub: String, @SerialName("sign_sk") val signSk: String, @SerialName("kx_sk") val kxSk: String)
 
     private fun encode(c: VaultContents): String = JSON.encodeToString(
         Stored.serializer(),
@@ -149,6 +153,7 @@ class FileSecretVault(
             kxSk = c.identity?.kxSk?.toB64(),
             token = c.deviceToken,
             keys = c.groupKeys.map { StoredKey(it.kv, it.key.toB64(), it.addedAt) },
+            pending = c.pendingSetup?.let { StoredPending(it.hubUrl, it.identity.signSk.toB64(), it.identity.kxSk.toB64()) },
         ),
     )
 
@@ -160,6 +165,7 @@ class FileSecretVault(
             identity = identity,
             deviceToken = s.token,
             groupKeys = s.keys.map { StoredGroupKey(it.kv, B64.decode(it.k), it.addedAt) },
+            pendingSetup = s.pending?.let { PendingSetup(it.hub, Identity(B64.decode(it.signSk), B64.decode(it.kxSk))) },
         )
     }
 

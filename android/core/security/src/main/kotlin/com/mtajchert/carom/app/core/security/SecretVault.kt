@@ -19,6 +19,19 @@ class StoredGroupKey(val kv: Long, val key: ByteArray, val addedAt: Long) {
 }
 
 /**
+ * An identity generated for `POST /v1/setup` on [hubUrl] whose response has not been stored yet.
+ * Kept so a cancelled or lost setup can be repeated with the same keys instead of bricking the Hub.
+ */
+class PendingSetup(val hubUrl: String, val identity: Identity) {
+    override fun equals(other: Any?): Boolean =
+        other is PendingSetup && hubUrl == other.hubUrl && identity.deviceId == other.identity.deviceId
+
+    override fun hashCode(): Int = 31 * hubUrl.hashCode() + identity.deviceId.hashCode()
+
+    override fun toString(): String = "PendingSetup(${identity.deviceId})"
+}
+
+/**
  * Everything secret this device holds. Immutable; change it with [SecretVault.update].
  * [toString] never prints secret material.
  */
@@ -27,6 +40,7 @@ data class VaultContents(
     /** Bearer token for the Hub (SPEC §6). */
     val deviceToken: String? = null,
     val groupKeys: List<StoredGroupKey> = emptyList(),
+    val pendingSetup: PendingSetup? = null,
 ) {
     /** The newest group key; new messages are always sealed with it (SPEC §5.5). */
     val currentKey: StoredGroupKey? get() = groupKeys.maxByOrNull { it.kv }
@@ -52,7 +66,7 @@ data class VaultContents(
     }
 
     override fun toString(): String =
-        "VaultContents(identity=${identity?.deviceId}, token=${if (deviceToken != null) "set" else "none"}, kvs=${groupKeys.map { it.kv }})"
+        "VaultContents(identity=${identity?.deviceId}, token=${if (deviceToken != null) "set" else "none"}, kvs=${groupKeys.map { it.kv }}, pending=${pendingSetup != null})"
 }
 
 /**

@@ -1,12 +1,62 @@
 package com.mtajchert.carom.app.core.data.sync
 
+import com.mtajchert.carom.app.core.hub.DeviceCredentials
+import com.mtajchert.carom.app.core.hub.HubClient
+import com.mtajchert.carom.app.core.hub.HubClientFactory
+import com.mtajchert.carom.app.core.hub.HubSocket
+import com.mtajchert.carom.app.core.hub.HubTokenProvider
 import com.mtajchert.carom.app.core.protocol.QrPayload
 import com.mtajchert.carom.app.core.protocol.QrUri
+import com.mtajchert.carom.app.core.testing.hub.FakeHub
+import com.mtajchert.carom.app.core.testing.security.InMemorySecretVault
+import com.mtajchert.carom.app.core.testing.sync.FakeCaromSync
+import com.mtajchert.carom.app.core.testing.sync.InMemorySyncState
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EnrollmentTest {
+    private val clock = TestClock()
+    private val hub = FakeHub(now = { clock.now() })
+    private val repeatableHub = RepeatableSetupHub(hub)
+    private val vault = InMemorySecretVault()
+    private val state = InMemorySyncState()
+
+    /** A fresh Enrollment over the same stores, as after a process restart. */
+    private fun enrollment() = Enrollment(vault, repeatableHub, { null }, state, FakeCaromSync(), clock)
+
+    private fun setupCode(hubUrl: String = hub.url) = QrUri.parse(QrUri.buildSetup(hubUrl, hub.setupToken)) as QrPayload.Setup
+
+    @Test
+    fun `a setup whose response was lost is repeated with the same identity`() = runTest {
+        repeatableHub.dropNextSetupResponse = true
+        assertEquals(EnrollmentResult.Failed(EnrollmentError.UNREACHABLE), enrollment().setUpNewHub(setupCode(), "Phone"))
+        val claimedBy = hub.activeDeviceIds.single()
+        assertEquals(claimedBy, vault.load().pendingSetup!!.identity.deviceId)
+        assertNull(vault.load().identity)
+
+        assertEquals(EnrollmentResult.Enrolled(claimedBy), enrollment().setUpNewHub(setupCode(), "Phone"))
+        val contents = vault.load()
+        assertEquals(claimedBy, contents.identity!!.deviceId)
+        assertTrue(contents.isComplete)
+        assertNull(contents.pendingSetup)
+        assertEquals(listOf(claimedBy), hub.activeDeviceIds)
+    }
+
+    @Test
+    fun `setting up a different hub replaces the pending identity`() = runTest {
+        repeatableHub.dropNextSetupResponse = true
+        enrollment().setUpNewHub(setupCode(), "Phone")
+        val first = vault.load().pendingSetup!!
+
+        enrollment().setUpNewHub(setupCode("https://other.test"), "Phone")
+        val second = vault.load().pendingSetup!!
+        assertEquals("https://other.test", second.hubUrl)
+        assertNotEquals(first.identity.deviceId, second.identity.deviceId)
+    }
 
     @Test
     fun `a paired device refuses to set up or join again and keeps its identity`() = runTest {
@@ -26,5 +76,34 @@ class EnrollmentTest {
         assertEquals(identity.deviceId, phone.vault.load().identity!!.deviceId)
         assertEquals(token, phone.vault.load().deviceToken)
         assertEquals(2, harness.hub.activeDeviceIds.size)
+    }
+
+    /**
+     * [FakeHub] plus the repeat rule of `POST /v1/setup`: the same token and `sign_pub` as the device that claimed the
+     * Hub, while it is the only device, succeed again. Can drop a response after the Hub committed.
+     */
+    private class RepeatableSetupHub(private val hub: FakeHub) : HubClientFactory {
+        var dropNextSetupResponse = false
+        private var claimed: Pair<String, DeviceCredentials>? = null
+
+        override fun client(baseUrl: String, tokenProvider: HubTokenProvider): HubClient {
+            val inner = hub.factory.client(baseUrl, tokenProvider)
+            return object : HubClient by inner {
+                override suspend fun setup(setupToken: String, signPub: String, kxPub: String): DeviceCredentials {
+                    claimed?.let { (pub, credentials) ->
+                        if (pub == signPub && setupToken == hub.setupToken && hub.activeDeviceIds == listOf(credentials.deviceId)) return credentials
+                    }
+                    val credentials = inner.setup(setupToken, signPub, kxPub)
+                    claimed = signPub to credentials
+                    if (dropNextSetupResponse) {
+                        dropNextSetupResponse = false
+                        throw FakeHub.networkFailure()
+                    }
+                    return credentials
+                }
+            }
+        }
+
+        override fun socket(baseUrl: String, token: String): HubSocket = hub.factory.socket(baseUrl, token)
     }
 }

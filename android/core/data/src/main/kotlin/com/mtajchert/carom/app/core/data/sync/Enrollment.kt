@@ -16,6 +16,7 @@ import com.mtajchert.carom.app.core.protocol.VerifiedCandidate
 import com.mtajchert.carom.app.core.protocol.Welcome
 import com.mtajchert.carom.app.core.protocol.WelcomeKey
 import com.mtajchert.carom.app.core.protocol.code
+import com.mtajchert.carom.app.core.security.PendingSetup
 import com.mtajchert.carom.app.core.security.SecretVault
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
@@ -91,10 +92,19 @@ class Enrollment(
     private val rng: Rng = SecureRng,
     private val pollIntervalMs: Long = WELCOME_POLL_MS,
 ) {
-    /** First device: `POST /v1/setup`, generate K (kv 1), publish the record. */
+    /**
+     * First device: `POST /v1/setup`, generate K (kv 1), publish the record.
+     *
+     * The identity is stored as pending before the request, so a cancelled setup or a lost response
+     * can be repeated for the same Hub with the same keys (the Hub accepts a repeat from its only device).
+     */
     suspend fun setUpNewHub(payload: QrPayload.Setup, deviceName: String): EnrollmentResult {
-        if (vault.load().isComplete) return EnrollmentResult.Failed(EnrollmentError.ALREADY_PAIRED)
-        val identity = Identity.generate(rng)
+        val current = vault.load()
+        if (current.isComplete) return EnrollmentResult.Failed(EnrollmentError.ALREADY_PAIRED)
+        val identity = current.pendingSetup?.takeIf { it.hubUrl == payload.hub }?.identity
+            ?: Identity.generate(rng).also { generated ->
+                vault.update { it.copy(pendingSetup = PendingSetup(payload.hub, generated)) }
+            }
         val client = hubFactory.client(payload.hub) { null }
         val credentials = try {
             client.setup(payload.setupToken, B64.encode(identity.signPub), B64.encode(identity.kxPub))
@@ -104,7 +114,7 @@ class Enrollment(
         if (credentials.deviceId != identity.deviceId) return EnrollmentResult.Failed(EnrollmentError.VERIFICATION_FAILED)
         val now = clock.now()
         vault.update {
-            it.copy(identity = identity, deviceToken = credentials.token, groupKeys = emptyList())
+            it.copy(identity = identity, deviceToken = credentials.token, groupKeys = emptyList(), pendingSetup = null)
                 .withGroupKey(1, rng.bytes(Protocol.KEY_LENGTH), now)
         }
         return finish(payload.hub, identity.deviceId, deviceName)
@@ -142,7 +152,7 @@ class Enrollment(
                 }
                 val now = clock.now()
                 vault.update {
-                    welcome.keys.fold(it.copy(identity = identity, deviceToken = credentials.token, groupKeys = emptyList())) { acc, k ->
+                    welcome.keys.fold(it.copy(identity = identity, deviceToken = credentials.token, groupKeys = emptyList(), pendingSetup = null)) { acc, k ->
                         acc.withGroupKey(k.kv, k.key, now)
                     }
                 }

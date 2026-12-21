@@ -54,6 +54,16 @@ class FileSecretVaultTest {
     }
 
     @Test
+    fun `a pending setup identity survives a new instance`() = scope.runTest {
+        val identity = Identity.generate()
+        vault().update { it.copy(pendingSetup = PendingSetup("https://hub.test", identity)) }
+        val pending = vault().load().pendingSetup!!
+        assertEquals("https://hub.test", pending.hubUrl)
+        assertTrue(identity.signSk.contentEquals(pending.identity.signSk))
+        assertTrue(identity.kxSk.contentEquals(pending.identity.kxSk))
+    }
+
+    @Test
     fun `a vault that cannot be decrypted is discarded so the app onboards again`() = scope.runTest {
         vault().update { it.copy(deviceToken = "t") }
         val restored = vault(SoftwareCipher()) // a different key, as after a restore
