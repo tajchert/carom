@@ -125,7 +125,13 @@ class DefaultCaromSync(
     /** When `lastSyncAt` was last written for a live frame; the write is throttled to [LAST_SYNC_WRITE_MS]. */
     private var lastSyncWrittenAt = 0L
 
-    /** Handler attempts per msg_id that failed for a transient reason (IO, SQLite). */
+    /** Bumped by every wipe, under [outboxLock]; work started before a wipe checks it before writing. */
+    private val wipeEpoch = AtomicInteger()
+
+    /** The [wipeEpoch] the receive state below was last reset for. Guarded by receiveLock. */
+    private var receiveEpoch = 0
+
+    /** Handler attempts per msg_id that failed for a transient reason (IO, SQLite). Guarded by receiveLock. */
     private val handlerAttempts = mutableMapOf<String, Int>()
 
     /** Types this device handles; also its `caps`. Ordered like [MessageTypes.ALL] for stable records. */
@@ -137,10 +143,11 @@ class DefaultCaromSync(
     private fun advertisedCaps(profile: LocalDeviceProfile): List<String> = knownTypes.filterNot { it in profile.withheldCaps }
 
     /** Identity, current key and client, or null when this device is not paired. */
-    private class Session(val contents: VaultContents, val identity: Identity, val key: StoredGroupKey, val client: HubClient)
+    private class Session(val contents: VaultContents, val identity: Identity, val key: StoredGroupKey, val client: HubClient, val epoch: Int)
 
     /** The session, or null when this device is not paired or the Hub refused it (SPEC §5.4 `401`). */
     private suspend fun session(): Session? {
+        val epoch = wipeEpoch.get()
         val contents = vault.load()
         val identity = contents.identity ?: return null
         val key = contents.currentKey ?: return null
@@ -150,7 +157,7 @@ class DefaultCaromSync(
             return null
         }
         val client = hubProvider.client() ?: return null
-        return Session(contents, identity, key, client)
+        return Session(contents, identity, key, client, epoch)
     }
 
     /** True when [session] returned null because of the `401` latch rather than a missing pairing. */
@@ -300,10 +307,10 @@ class DefaultCaromSync(
         var item = initial
         repeat(MAX_RESEALS + 1) {
             val envelope = Envelopes.parse(parseJsonOrNull(item.envelopeJson)).let { (it as? Outcome.Ok)?.value }
-                ?: return drop(item, "bad_shape")
+                ?: return drop(s, item, "bad_shape")
             try {
                 val result = s.client.postMessage(envelope)
-                outbox.put(item.copy(state = OutboxState.SENT, attempts = item.attempts + 1, lastError = null, seq = result.seq))
+                putUnlessWiped(s, item.copy(state = OutboxState.SENT, attempts = item.attempts + 1, lastError = null, seq = result.seq))
                 statusFlow.value = ConnectionStatus.IDLE
                 return Attempt.Sent(result.online.filter { it in item.recipients }.toSet())
             } catch (e: HubException.Http) {
@@ -313,27 +320,27 @@ class DefaultCaromSync(
                         directoryLock.withLock { refreshDirectoryLocked(s, checkKeyring = false) }
                         val trusted = directory.all().filter { it.trusted }.map { it.id }.toSet()
                         val remaining = item.recipients.filter { it !in e.inactive && it in trusted }
-                        item = reseal(s, item, remaining) ?: return drop(item, e.code.code)
+                        item = reseal(s, item, remaining) ?: return drop(s, item, e.code.code)
                     }
                     e.code == HubErrorCode.RATE_LIMITED && e.full.isNotEmpty() -> {
                         val remaining = item.recipients.filter { it !in e.full }
-                        item = reseal(s, item, remaining) ?: return drop(item, e.code.code)
+                        item = reseal(s, item, remaining) ?: return drop(s, item, e.code.code)
                     }
                     e.isRetryable -> {
                         failed(e)
-                        return retry(item, e.code.code)
+                        return retry(s, item, e.code.code)
                     }
                     else -> {
                         failed(e)
-                        return drop(item, e.code.code)
+                        return drop(s, item, e.code.code)
                     }
                 }
             } catch (e: HubException) {
                 failed(e)
-                return retry(item, "network")
+                return retry(s, item, "network")
             }
         }
-        return drop(item, "conflict")
+        return drop(s, item, "conflict")
     }
 
     /** Re-seals [item] for [recipients] under the current key and the same msg_id; null when nothing is left. */
@@ -346,7 +353,7 @@ class DefaultCaromSync(
         val value = (opened as? Outcome.Ok)?.value ?: return null
         val envelope = seal(s.identity, key, item.msgId, recipients, value.envelope.ttlS, value.payload, collapses = value.envelope.collapse != null)
         val next = item.copy(recipients = recipients, envelopeJson = envelope.toJsonString())
-        outbox.put(next)
+        putUnlessWiped(s, next)
         return next
     }
 
@@ -376,18 +383,23 @@ class DefaultCaromSync(
         )
     }
 
-    private suspend fun retry(item: OutboxItem, code: String): Attempt {
+    private suspend fun retry(s: Session, item: OutboxItem, code: String): Attempt {
         val attempts = item.attempts + 1
         val delay = (RETRY_BASE_MS shl (attempts - 1).coerceAtMost(10)).coerceAtMost(RETRY_MAX_MS)
-        outbox.put(item.copy(attempts = attempts, nextAttemptAt = clock.now() + delay, lastError = code))
+        putUnlessWiped(s, item.copy(attempts = attempts, nextAttemptAt = clock.now() + delay, lastError = code))
         log.log("send_retry", code)
         return Attempt.Retry
     }
 
-    private suspend fun drop(item: OutboxItem, code: String): Attempt {
-        outbox.put(item.copy(state = OutboxState.DROPPED, attempts = item.attempts + 1, lastError = code))
+    private suspend fun drop(s: Session, item: OutboxItem, code: String): Attempt {
+        putUnlessWiped(s, item.copy(state = OutboxState.DROPPED, attempts = item.attempts + 1, lastError = code))
         log.log("send_dropped", code)
         return Attempt.Dropped(code)
+    }
+
+    /** A post that was in flight during a wipe must not put its item back into the cleared outbox. */
+    private suspend fun putUnlessWiped(s: Session, item: OutboxItem) = outboxLock.withLock {
+        if (wipeEpoch.get() == s.epoch) outbox.put(item)
     }
 
     // -------------------------------------------------------------------------
@@ -395,6 +407,7 @@ class DefaultCaromSync(
     // -------------------------------------------------------------------------
 
     override suspend fun fetchMessages(): FetchResult = receiveLock.withLock {
+        resetReceiveStateAfterWipe()
         val s = session() ?: return if (rejected()) FetchResult.Failed(retryable = false) else FetchResult.NotPaired
         statusFlow.value = ConnectionStatus.SYNCING
         var handled = 0
@@ -442,6 +455,7 @@ class DefaultCaromSync(
     }
 
     override suspend fun process(messages: List<HubMessage>): Long? = receiveLock.withLock {
+        resetReceiveStateAfterWipe()
         val outcome = processLocked(messages)
         val now = clock.now()
         if (outcome.maxSeq != null && now - lastSyncWrittenAt >= LAST_SYNC_WRITE_MS) {
@@ -449,6 +463,16 @@ class DefaultCaromSync(
             lastSyncWrittenAt = now
         }
         outcome.maxSeq
+    }
+
+    /** Receive state belongs to [receiveLock], so a wipe (under [directoryLock]) only bumps [wipeEpoch] and it is reset here. */
+    private fun resetReceiveStateAfterWipe() {
+        val epoch = wipeEpoch.get()
+        if (epoch == receiveEpoch) return
+        receiveEpoch = epoch
+        lastSyncWrittenAt = 0L
+        redeliverFrom = null
+        handlerAttempts.clear()
     }
 
     private class ProcessOutcome(val maxSeq: Long?, val handled: Int, val dropped: Int)
@@ -1036,16 +1060,16 @@ class DefaultCaromSync(
     private suspend fun wipeLocked(runHooks: Boolean) {
         if (runHooks) runWipeHooks(hubProvider.client())
         vault.wipe()
-        outbox.clear()
+        outboxLock.withLock {
+            wipeEpoch.incrementAndGet()
+            outbox.clear()
+        }
         seen.clear()
         directory.clear()
         trustGeneration.incrementAndGet()
         syncState.clear()
         localStateWiper.wipe()
         revokedHere.clear()
-        lastSyncWrittenAt = 0L
-        redeliverFrom = null
-        handlerAttempts.clear()
         statusFlow.value = ConnectionStatus.NOT_SET_UP
         log.log("wiped", null)
     }

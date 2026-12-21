@@ -426,6 +426,22 @@ class DefaultCaromSyncTest {
     }
 
     @Test
+    fun `a post in flight during a wipe does not put its item back`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        h.join(phone, "Mac")
+        val gate = CompletableDeferred<Unit>().also { phone.postGate = it }
+        val send = async { phone.sync.send(MessageTypes.NOTIFICATION_POSTED, posted("k")) }
+        runCurrent()
+
+        phone.sync.onRevoked()
+        h.hub.failures["POST /v1/messages"] = FakeHub.networkFailure()
+        gate.complete(Unit)
+        send.await()
+        assertTrue(phone.outbox.all.isEmpty())
+    }
+
+    @Test
     fun `server errors are retried and other client errors drop the message`() = runTest {
         val h = SyncHarness(this)
         val phone = h.setUp()
