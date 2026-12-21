@@ -61,11 +61,16 @@ public final class NotificationCoordinator {
         /// After dismissing following an action, the app's re-post with the user's own reply
         /// within this long is dismissed again instead of shown.
         public var dismissedEchoWindow: Duration = .seconds(30)
+        /// Cards kept for removals, updates and actions; the oldest beyond this are forgotten.
+        public var maxCards = 200
+        /// A card not updated for this long is forgotten: the posted TTL (2 days) plus clock skew,
+        /// after which the engine no longer knows its msg_id, so an action could not be sent.
+        public var maxCardAge: Duration = .seconds(2 * 86_400 + 600)
         public init() {}
     }
 
     public private(set) var style: NotificationStyle = .rich
-    /// Every card the phones still have, by card id.
+    /// Every card the phones still have, by card id (bounded by `maxCards` and `maxCardAge`).
     public private(set) var cards: [String: CardItem] = [:]
     /// Card ids on the panel now.
     public private(set) var onPanel: Set<String> = []
@@ -142,6 +147,7 @@ public final class NotificationCoordinator {
         }
         let isUpdate = cards[item.id] != nil
         cards[item.id] = item
+        if !isUpdate { trimCards(keeping: item.id) }
         if quiet { return }
         // Messaging apps re-post a conversation with the user's own reply appended (no sender).
         // That changes the card in place, silently, and keeps it handled.
@@ -399,6 +405,19 @@ public final class NotificationCoordinator {
             isHovering = false
             panel.hide()
         }
+    }
+
+    /// Forgets cards past `maxCardAge`, then the oldest past `maxCards`. Cards on the panel stay.
+    private func trimCards(keeping newest: String) {
+        let cutoff = now().addingTimeInterval(-Double(options.maxCardAge.components.seconds))
+        for (id, card) in cards where card.receivedAt < cutoff && id != newest && !onPanel.contains(id) {
+            forget(id)
+        }
+        let excess = cards.count - options.maxCards
+        guard excess > 0 else { return }
+        let oldest = cards.values.filter { $0.id != newest && !onPanel.contains($0.id) }
+            .sorted { $0.receivedAt < $1.receivedAt }.prefix(excess)
+        for card in oldest { forget(card.id) }
     }
 
     private func forget(_ id: String) {
