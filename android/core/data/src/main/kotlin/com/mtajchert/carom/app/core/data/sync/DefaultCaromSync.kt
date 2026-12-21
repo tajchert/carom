@@ -431,20 +431,25 @@ class DefaultCaromSync(
                 }
                 if (!page.more) break
             }
-            finishFetch(s)
+            finishFetch(s, complete)
             if (complete) FetchResult.Fetched(handled, dropped) else FetchResult.Failed(retryable = true)
         } catch (e: HubException) {
             FetchResult.Failed(retryable = failed(e))
         }
     }
 
-    private suspend fun finishFetch(s: Session) {
+    private suspend fun finishFetch(s: Session, complete: Boolean) {
         val now = clock.now()
         seen.prune(now - Protocol.Limits.SEEN_RETENTION_MS)
         outbox.prune(now)
-        syncState.setLastSyncAt(now)
-        lastSyncWrittenAt = now
-        statusFlow.value = ConnectionStatus.IDLE
+        if (complete) {
+            syncState.setLastSyncAt(now)
+            lastSyncWrittenAt = now
+            statusFlow.value = ConnectionStatus.IDLE
+        } else {
+            // Not synced: keep lastSyncAt, and an OFFLINE set by a failed refresh.
+            statusFlow.compareAndSet(ConnectionStatus.SYNCING, ConnectionStatus.IDLE)
+        }
         // A removal seen earlier may now be past its grace period: check the keyring once, then flag it.
         if (syncState.pendingRemovals().any { now - it.detectedAt >= REMOVAL_GRACE_MS }) {
             directoryLock.withLock {

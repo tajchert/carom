@@ -174,6 +174,22 @@ class DefaultCaromSyncTest {
     }
 
     @Test
+    fun `an incomplete fetch keeps the last sync time`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        mac.sync.fetchMessages()
+        val synced = mac.state.lastSyncAt
+        h.clock.advance(120_000)
+        phone.sync.send(MessageTypes.CLIPBOARD_SET, clipboard("held"))
+        mac.handlers.getValue(MessageTypes.CLIPBOARD_SET).failWith = IOException("disk")
+
+        assertEquals(FetchResult.Failed(retryable = true), mac.sync.fetchMessages())
+        assertEquals(synced, mac.state.lastSyncAt)
+        assertEquals(ConnectionStatus.IDLE, mac.sync.status.value)
+    }
+
+    @Test
     fun `a batch reads the directory once`() = runTest {
         val h = SyncHarness(this)
         val phone = h.setUp()
