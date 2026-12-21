@@ -348,7 +348,8 @@ internal fun FailedStep(step: OnboardingStep.Failed, actions: OnboardingActions)
         EnrollmentError.EXPIRED -> R.string.feature_onboarding_error_expired_title to R.string.feature_onboarding_error_expired_body
         EnrollmentError.VERIFICATION_FAILED ->
             R.string.feature_onboarding_error_verification_title to R.string.feature_onboarding_error_verification_body
-        EnrollmentError.HUB_ERROR -> R.string.feature_onboarding_error_hub_title to R.string.feature_onboarding_error_hub_body
+        EnrollmentError.HUB_ERROR, EnrollmentError.ALREADY_PAIRED ->
+            R.string.feature_onboarding_error_hub_title to R.string.feature_onboarding_error_hub_body
     }
     OnboardingStepLayout(
         title = stringResource(title),

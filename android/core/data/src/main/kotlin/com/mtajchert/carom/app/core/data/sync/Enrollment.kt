@@ -44,6 +44,9 @@ enum class EnrollmentError {
 
     /** Anything else the Hub rejected. */
     HUB_ERROR,
+
+    /** This device already holds a complete identity; enrolling again would replace it. */
+    ALREADY_PAIRED,
 }
 
 sealed interface EnrollmentResult {
@@ -90,6 +93,7 @@ class Enrollment(
 ) {
     /** First device: `POST /v1/setup`, generate K (kv 1), publish the record. */
     suspend fun setUpNewHub(payload: QrPayload.Setup, deviceName: String): EnrollmentResult {
+        if (vault.load().isComplete) return EnrollmentResult.Failed(EnrollmentError.ALREADY_PAIRED)
         val identity = Identity.generate(rng)
         val client = hubFactory.client(payload.hub) { null }
         val credentials = try {
@@ -111,6 +115,7 @@ class Enrollment(
      * [onAccepted] receives the fingerprint to show while waiting for approval.
      */
     suspend fun join(payload: QrPayload.Pair, deviceName: String, onAccepted: (fingerprint: String) -> Unit = {}): EnrollmentResult {
+        if (vault.load().isComplete) return EnrollmentResult.Failed(EnrollmentError.ALREADY_PAIRED)
         val identity = Identity.generate(rng)
         val anonymous = hubFactory.client(payload.hub) { null }
         val credentials = try {

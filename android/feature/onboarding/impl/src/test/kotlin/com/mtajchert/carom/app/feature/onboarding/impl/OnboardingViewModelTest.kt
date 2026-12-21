@@ -1,5 +1,6 @@
 package com.mtajchert.carom.app.feature.onboarding.impl
 
+import androidx.lifecycle.SavedStateHandle
 import com.mtajchert.carom.app.core.data.sync.CandidateCheck
 import com.mtajchert.carom.app.core.data.sync.Clock
 import com.mtajchert.carom.app.core.data.sync.Enrollment
@@ -60,6 +61,44 @@ class OnboardingViewModelTest {
 
         vm.permissionsDone(notificationAccess = true)
         assertEquals(OnboardingStep.Done(ConnectMode.SETUP), vm.step.value)
+    }
+
+    @Test
+    fun `a paired phone recreated after process death resumes at permissions and finishes as a setup`() = runTest(dispatcher) {
+        val saved = SavedStateHandle()
+        val first = device.onboarding(savedState = saved)
+        first.start()
+        first.onCode(hub.setupUri())
+        runCurrent()
+        assertEquals(OnboardingStep.Name("Pixel 9"), first.step.value)
+
+        val restored = device.onboarding(savedState = saved)
+        runCurrent()
+        assertEquals(OnboardingStep.Permissions, restored.step.value)
+        restored.back()
+        assertEquals(OnboardingStep.Name("Pixel 9"), restored.step.value)
+        restored.saveName()
+        runCurrent()
+        restored.permissionsDone(notificationAccess = true)
+        assertEquals(OnboardingStep.Done(ConnectMode.SETUP), restored.step.value)
+    }
+
+    @Test
+    fun `a paired phone never enrolls again over its identity`() = runTest(dispatcher) {
+        device.newHub("Phone")
+        val identity = device.vault.load().identity!!
+        val invite = device.enrollment.createInvite().first!!
+
+        vm.start()
+        vm.onCode(invite.uri)
+        runCurrent()
+        advanceTimeBy(Enrollment.WELCOME_POLL_MS + 1)
+        runCurrent()
+
+        assertEquals(OnboardingStep.Permissions, vm.step.value)
+        assertEquals(identity.deviceId, device.vault.load().identity!!.deviceId)
+        assertTrue(device.enrollment.checkCandidate(invite) is CandidateCheck.Waiting)
+        assertEquals(listOf(identity.deviceId), hub.activeDeviceIds)
     }
 
     @Test

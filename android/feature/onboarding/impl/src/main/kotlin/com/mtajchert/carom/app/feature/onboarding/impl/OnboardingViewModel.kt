@@ -3,13 +3,16 @@ package com.mtajchert.carom.app.feature.onboarding.impl
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mtajchert.carom.app.core.data.repository.SessionRepository
 import com.mtajchert.carom.app.core.data.repository.UserPreferencesRepository
 import com.mtajchert.carom.app.core.data.sync.CaromSync
 import com.mtajchert.carom.app.core.data.sync.Enrollment
 import com.mtajchert.carom.app.core.data.sync.EnrollmentError
 import com.mtajchert.carom.app.core.data.sync.EnrollmentResult
+import com.mtajchert.carom.app.core.model.SessionState
 import com.mtajchert.carom.app.core.protocol.QrPayload
 import com.mtajchert.carom.app.core.protocol.QrUri
 import com.mtajchert.carom.app.feature.notifications.api.CodeForwardingAccess
@@ -20,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.net.URI
@@ -77,17 +81,33 @@ class OnboardingViewModel @Inject constructor(
     private val deviceNames: DeviceNameProvider,
     private val codeForwarding: CodeForwardingAccess,
     private val incomingLink: IncomingLink,
+    private val session: SessionRepository,
+    private val savedState: SavedStateHandle,
 ) : ViewModel() {
 
     private val state = MutableStateFlow<OnboardingStep>(OnboardingStep.Welcome)
     val step: StateFlow<OnboardingStep> = state.asStateFlow()
 
     private var enrolling: Job? = null
-    private var enrolledName: String? = null
-    private var enrolledMode = ConnectMode.JOIN
+    private var enrolledName: String?
+        get() = savedState[KEY_NAME]
+        set(value) {
+            savedState[KEY_NAME] = value
+        }
+    private var enrolledMode: ConnectMode
+        get() = savedState.get<String>(KEY_MODE)?.let(ConnectMode::valueOf) ?: ConnectMode.JOIN
+        set(value) {
+            savedState[KEY_MODE] = value.name
+        }
     private var helpFromWelcome = false
 
     init {
+        // Recreated after process death on a paired phone: the enrolment is done, continue past it.
+        viewModelScope.launch {
+            val paired = session.session.first { it != SessionState.Loading } as? SessionState.Paired ?: return@launch
+            if (enrolledName == null) enrolledName = paired.deviceName
+            state.update { if (it.isBeforeEnrolment()) OnboardingStep.Permissions else it }
+        }
         viewModelScope.launch {
             incomingLink.link.collect { uri ->
                 if (uri != null) {
@@ -167,6 +187,11 @@ class OnboardingViewModel @Inject constructor(
         if (enrolling?.isActive == true) return
         state.value = OnboardingStep.Working(mode)
         enrolling = viewModelScope.launch {
+            // Never enrol over an existing identity: that would replace it and leave a ghost device on the Hub.
+            if (session.session.first { it != SessionState.Loading } is SessionState.Paired) {
+                state.value = OnboardingStep.Permissions
+                return@launch
+            }
             val name = deviceNames.defaultName()
             state.value = when (val result = block(name)) {
                 is EnrollmentResult.Enrolled -> {
@@ -174,7 +199,8 @@ class OnboardingViewModel @Inject constructor(
                     enrolledMode = mode
                     OnboardingStep.Name(name)
                 }
-                is EnrollmentResult.Failed -> OnboardingStep.Failed(mode, result.error)
+                is EnrollmentResult.Failed ->
+                    if (result.error == EnrollmentError.ALREADY_PAIRED) OnboardingStep.Permissions else OnboardingStep.Failed(mode, result.error)
             }
         }
     }
@@ -242,10 +268,19 @@ class OnboardingViewModel @Inject constructor(
         state.update { if (it == from) to else it }
     }
 
+    private fun OnboardingStep.isBeforeEnrolment(): Boolean = when (this) {
+        OnboardingStep.Welcome, is OnboardingStep.Scan, OnboardingStep.HubHelp, is OnboardingStep.Confirm,
+        is OnboardingStep.Working, is OnboardingStep.AwaitingApproval, is OnboardingStep.Failed,
+        -> true
+        else -> false
+    }
+
     private fun hostOf(hub: String): String = runCatching { URI(hub).host }.getOrNull()?.takeIf { it.isNotEmpty() } ?: hub
 
     companion object {
         /** Record names are short labels; long ones are cut. */
         const val MAX_NAME_LENGTH = 40
+        private const val KEY_NAME = "enrolled_name"
+        private const val KEY_MODE = "enrolled_mode"
     }
 }
