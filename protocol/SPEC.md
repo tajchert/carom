@@ -439,6 +439,11 @@ drops pending deliveries, sends `{"t":"revoked"}` to the device, and sends `dir`
 else. The revoking device MUST then rekey (§5.5), so the revoked device cannot read future
 messages.
 
+When the revoked device is the Hub's last active device, the Hub instead erases itself exactly as
+for a changed `SETUP_TOKEN` (§6): all data, `claimed` and the fingerprint go, and every WebSocket
+is closed with `revoked`. The Hub is unclaimed again, so `POST /v1/setup` with the deployed setup
+token works. The revoke still answers `{}`.
+
 Every other device shows a visible notice of the form "<revoker> removed <device>". The
 revoker is the `by` of the keyring version that dropped the device. A device that disappears
 from the directory with no rekey within 2 minutes is flagged as "removed (no rekey)".

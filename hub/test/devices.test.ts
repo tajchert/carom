@@ -4,6 +4,7 @@ import {
   call,
   connect,
   expectError,
+  fillQueue,
   hubSql,
   pairDevice,
   send,
@@ -88,6 +89,21 @@ describe("DELETE /v1/devices/:id", () => {
     const body = await expectError(api("POST", "/v1/messages", { token: a.token, body: { envelope: a.seal({ to: [b.id] }) } }), 409, "conflict");
     expect(body.inactive).toEqual([b.id]);
     socketC.ws.close();
+  });
+
+  it("erases the Hub when the last active device leaves, so setup works again", async () => {
+    const a = await setupFirstDevice();
+    const candidate = new TestDevice();
+    const { pair_id } = await call("POST", "/v1/pair/offer", { token: a.token, body: {} });
+    await call("POST", "/v1/pair/accept", { body: candidate.pairRequest(pair_id, crypto.getRandomValues(new Uint8Array(32))) });
+    await fillQueue(a, [a.id], 1);
+    const socket = await connect(a);
+    await call("DELETE", "/v1/devices/self", { token: a.token });
+    expect((await socket.closed).code).toBe(4001);
+    expect((await call("GET", "/v1/info")).setup_done).toBe(false);
+    for (const table of ["devices", "messages", "pairings", "keyring", "blobs"]) expect(await hubSql(`SELECT * FROM ${table}`)).toEqual([]);
+    expect(await hubSql("SELECT key FROM meta")).toEqual([{ key: "schema_version" }]);
+    await setupFirstDevice();
   });
 
   it("allows self and 404s unknown ids", async () => {

@@ -168,6 +168,10 @@ You can pair any number of phones and Macs.
   Your other devices switch to a new key, so the removed device can't read anything new.
 - **This device:** phone **Settings → Leave hub**, Mac **Settings → Remove This Mac…**. It hands
   over a new key first, then erases its own keys. It needs a connection to the Hub.
+- **The last device:** when the only remaining device leaves or is removed, the Hub erases itself and
+  waits for a first device again. Run `node hub/bin/carom-hub.mjs reset` for a new setup QR (the old
+  token was deleted from this computer once the Hub was set up), then continue from step 2. The old
+  setup URI also works again until you reset, so keep it private.
 - **A device the Hub refused** was removed, or the Hub was reset. To pair it again from a device that still works:
   - **Phone:** the home screen says *"Your Hub refused this phone…"*. Tap **Pair again → Delete and
     pair again**, then tap **Get started** and scan the new QR code.

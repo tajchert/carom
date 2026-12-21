@@ -7,6 +7,7 @@ import { DEVICE_ID } from "../ids";
 import { parseRecord } from "../record";
 import { broadcastDir, revokeSockets } from "../sockets";
 import {
+  activeDeviceIds,
   deleteDevice,
   getDevice,
   listActiveDevices,
@@ -40,13 +41,19 @@ export const putRecord: Handler = async (call) => {
   return ok();
 };
 
-export const revoke: Handler = (call) => {
+export const revoke: Handler = async (call) => {
   const { hub } = call;
   const param = call.params.id!;
   const id = param === "self" ? callerOf(call).id : param;
   const device = DEVICE_ID.test(id) ? getDevice(hub.sql, id) : null;
   if (!device) throw new HttpError("not_found", "no such device");
 
+  // Without an active device nobody can pair or rekey, so the Hub erases itself and is unclaimed
+  // again: a new setup with the deployed setup token works (SPEC §5.4).
+  if (device.status === "active" && activeDeviceIds(hub.sql).size === 1) {
+    await hub.wipe();
+    return ok();
+  }
   deleteDevice(hub.sql, id);
   dropRecipient(hub.sql, id, device.cursor);
   deleteBlobsOf(hub.sql, id);
