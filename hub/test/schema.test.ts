@@ -8,7 +8,7 @@ import { DATA_TABLES, migrate } from "../src/schema";
 const LOCKOUTS = "CREATE TABLE lockouts (route TEXT PRIMARY KEY, window_start INTEGER NOT NULL, failures INTEGER NOT NULL, locked_until INTEGER NOT NULL) WITHOUT ROWID";
 
 describe("schema migrations", () => {
-  it("v2 keeps queued v1 messages and adds the tombstone and expiry indexes", async () => {
+  it("v2 keeps queued v1 messages; v6 leaves only the expiry index besides the unique ones", async () => {
     const stub = env.HUB.get(env.HUB.idFromName("migration-test"));
     const result = await runInDurableObject(stub, (_hub: Hub, state) => {
       const sql = state.storage.sql;
@@ -35,9 +35,9 @@ describe("schema migrations", () => {
       };
     });
     expect(result).toEqual({
-      version: "5",
+      version: "6",
       rows: [{ seq: 7, sender: "dev_a", msg_id: "m1", collapse: "c1", recipients: '["dev_b"]', envelope: '{"x":1}', expires_at: 123 }],
-      indexes: ["blobs_expires", "blobs_msg", "messages_collapse", "messages_expires", "messages_live", "pairings_expires"],
+      indexes: ["blobs_expires", "blobs_msg", "messages_collapse", "messages_expires", "pairings_expires"],
       nullable: 0,
     });
   });
@@ -67,7 +67,7 @@ describe("schema migrations", () => {
       };
     });
     expect(result).toEqual({
-      version: "5",
+      version: "6",
       devices: [{ id: "dev_a", status: "active", sign_pub: "sp", kx_pub: "kp", token_hash: "th", created_at: 1, last_seen: 2, cursor: 5, record: '{"r":1}' }],
       meta: ["claimed", "schema_version"],
     });
@@ -91,7 +91,7 @@ describe("schema migrations", () => {
       };
     });
     expect(result).toEqual({
-      version: "5",
+      version: "6",
       columns: ["id", "owner", "msg_id", "size", "data", "expires_at"],
       indexes: ["blobs_expires", "blobs_msg"],
     });

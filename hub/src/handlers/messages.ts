@@ -8,11 +8,11 @@ import { backlogOf, hasLiveSocket, messageFrame, safeSend, sendMessageFrame, set
 import { deleteBlobsOfMessage } from "../store/blobs";
 import { activeDeviceIds, setCursor, type DeviceRow } from "../store/devices";
 import {
-  deleteMessage,
   findByCollapse,
   findByMsgId,
   highestSeq,
   insertMessage,
+  replaceMessage,
   pendingCount,
   tombstoneDelivered,
   unackedFor,
@@ -79,18 +79,21 @@ export const post: Handler = async (call) => {
   const full = env.to.filter((id) => pendingCount(hub.sql, id, now, MAX_PENDING, stored?.seq ?? 0) >= MAX_PENDING);
   if (full.length > 0) throw new HttpError("rate_limited", `recipients may have at most ${MAX_PENDING} pending messages`, { full });
 
-  if (stored) {
-    deleteMessage(hub.sql, stored.seq);
-    deleteBlobsOfMessage(hub.sql, caller.id, stored.msg_id);
-  }
-  const seq = insertMessage(hub.sql, {
+  const message = {
     sender: caller.id,
     msgId: env.msg_id,
     collapse: env.collapse ?? null,
     recipients: env.to,
     envelope: parsed.serialized,
     expiresAt: now + env.ttl_s * 1000,
-  });
+  };
+  let seq: number;
+  if (stored) {
+    deleteBlobsOfMessage(hub.sql, caller.id, stored.msg_id);
+    seq = replaceMessage(hub.sql, stored.seq, message);
+  } else {
+    seq = insertMessage(hub.sql, message);
+  }
 
   const online = onlineOf(hub, env.to);
   for (const id of online) sendMessageFrame(hub.ctx, id, seq, parsed.serialized);
@@ -144,7 +147,7 @@ export function applyAck(hub: Pick<HubRuntime, "sql" | "ctx">, device: DeviceRow
   const target = Math.min(upTo, highestSeq(sql));
   if (target > device.cursor) {
     setCursor(sql, device.id, target);
-    tombstoneDelivered(sql, device.cursor, target);
+    tombstoneDelivered(sql, now, device.cursor, target);
   }
   const cursor = Math.max(target, device.cursor);
   for (const ws of ctx.getWebSockets(device.id)) {

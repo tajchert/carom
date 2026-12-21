@@ -100,6 +100,11 @@ const MIGRATIONS: readonly string[] = [
   `
   DROP TABLE lockouts;
   `,
+  // v6: backlog reads walk the seq (rowid) range above a cursor, so the live-row index only cost
+  // a write per message. seq no longer lives in meta.last_seq while the newest row holds it.
+  `
+  DROP INDEX IF EXISTS messages_live;
+  `,
 ];
 
 /** Tables wiped when SETUP_TOKEN changes (everything except meta.schema_version). */

@@ -85,6 +85,22 @@ describe("POST /v1/messages + GET /v1/messages + acks", () => {
     expect((await inbox(b)).messages.map((m: Json) => m.seq)).toEqual([second.seq]);
   });
 
+  it("never reuses the seq of a newest message the alarm deleted", async () => {
+    const { a, b } = await trio();
+    const first = await send(a, { to: [b.id] });
+    await hubSql("UPDATE messages SET expires_at = ?", Date.now() - 1);
+    expect(await runDurableObjectAlarm(hubStub())).toBe(true);
+    expect(await hubSql("SELECT seq FROM messages")).toEqual([]);
+    const second = await send(a, { to: [b.id] });
+    expect(second.seq).toBeGreaterThan(first.seq);
+    const replaced = await send(a, { to: [b.id], collapse: COLLAPSE });
+    const fresh = await send(a, { to: [b.id], collapse: COLLAPSE });
+    expect(fresh.seq).toBeGreaterThan(replaced.seq);
+    await hubSql("UPDATE messages SET expires_at = ?", Date.now() - 1);
+    expect(await runDurableObjectAlarm(hubStub())).toBe(true);
+    expect((await send(a, { to: [b.id] })).seq).toBeGreaterThan(fresh.seq);
+  });
+
   it("validates limit and up_to", async () => {
     const { b } = await trio();
     await expectError(api("GET", "/v1/messages?limit=201", { token: b.token }), 400, "bad_request");
@@ -370,9 +386,22 @@ describe("SQL cost", () => {
     });
     await hubSql("UPDATE messages SET expires_at = ?", Date.now() - 1);
     const expiry = await measureSql(() => runDurableObjectAlarm(hubStub()));
-    const total = post.rowsWritten + fetch.rowsWritten + acks.rowsWritten + expiry.rowsWritten;
-    console.log(JSON.stringify({ rowsWritten: { post: post.rowsWritten, fetch: fetch.rowsWritten, acks: acks.rowsWritten, expiry: expiry.rowsWritten, total } }));
-    expect(total).toBeLessThanOrEqual(20);
+    // post: row + 2 index entries; acks: 2 cursors + 1 tombstone; expiry: 1 delete + meta.last_seq.
+    expect({ post: post.rowsWritten, fetch: fetch.rowsWritten, acks: acks.rowsWritten, expiry: expiry.rowsWritten }).toEqual({
+      post: 3,
+      fetch: 0,
+      acks: 3,
+      expiry: 2,
+    });
+  });
+
+  it("replaces a collapsed message in place", async () => {
+    const { a, b, c } = await trio();
+    const first = await measureSql(() => send(a, { to: [b.id, c.id], collapse: COLLAPSE }));
+    const replace = await measureSql(() => send(a, { to: [b.id, c.id], collapse: COLLAPSE }));
+    // One row update and its three index entries, instead of a delete, an insert and meta.last_seq.
+    expect({ first: first.rowsWritten, replace: replace.rowsWritten }).toEqual({ first: 4, replace: 4 });
+    expect(await hubSql("SELECT COUNT(*) AS n FROM messages")).toEqual([{ n: 1 }]);
   });
 });
 

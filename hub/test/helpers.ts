@@ -236,8 +236,10 @@ export function hubSql<T extends Record<string, SqlStorageValue>>(query: string,
  * The Hub never parses stored envelopes, so any JSON works. Returns the new seqs.
  */
 export async function fillQueue(from: TestDevice, to: string[], count: number, envelope = "{}"): Promise<number[]> {
-  const [row] = await hubSql<{ value: string }>("SELECT value FROM meta WHERE key = 'last_seq'");
-  const start = Number(row?.value ?? 0);
+  const [row] = await hubSql<{ seq: number }>(
+    "SELECT MAX(COALESCE((SELECT MAX(seq) FROM messages), 0), COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'last_seq'), 0)) AS seq",
+  );
+  const start = row!.seq;
   await hubSql(
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
      INSERT INTO messages (seq, sender, msg_id, collapse, recipients, envelope, expires_at)

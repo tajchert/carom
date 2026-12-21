@@ -55,7 +55,7 @@ export const revoke: Handler = async (call) => {
     return ok();
   }
   deleteDevice(hub.sql, id);
-  dropRecipient(hub.sql, id, device.cursor);
+  dropRecipient(hub.sql, id, device.cursor, call.now);
   deleteBlobsOf(hub.sql, id);
   deletePairingsOf(hub.sql, id);
   revokeSockets(hub.ctx, id);
