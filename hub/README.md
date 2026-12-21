@@ -103,8 +103,7 @@ implementation.
 There is no reset route. Changing the `SETUP_TOKEN` Worker secret resets the Hub: the Hub stores a
 fingerprint of the token it was set up under and, on the first request after the secret differs,
 erases all its data and becomes unclaimed (every device token is invalid anyway). `carom-hub reset`
-does this by deploying a new token. Rolling back to a Worker version with an older secret also
-erases the Hub. When the last active device revokes itself (or is revoked), the Hub erases itself
+does this by deploying a new token. When the last active device revokes itself (or is revoked), the Hub erases itself
 the same way and becomes unclaimed, but remembers the fingerprint of the deployed `SETUP_TOKEN` as
 spent: setup with it answers `409` with `reason: "setup_token_spent"`, so an old setup QR code
 cannot claim the Hub. Run `carom-hub reset` to deploy a new token and print a new QR code. Every response carries a `Date` header, and `POST /v1/messages` refuses a `msg_id`
@@ -140,6 +139,11 @@ wrangler deploy --secrets-file <file with SETUP_TOKEN> --var HUB_JURISDICTION:<"
 `open -b com.mtajchert.carom.mac <uri>`, so Carom opens with the setup code and you confirm there.
 Only Carom receives the link (`-b`), not another app that claims the `carom` scheme. If Carom isn't
 installed nothing extra happens. Pass `--no-open` to skip it. Nothing opens once the Hub is claimed.
+
+**There is no rollback.** Each deploy migrates the Durable Object's database forward on its first
+request, and older Worker versions cannot run on the migrated schema (from schema v6 on, older
+versions query an index that is gone and miss sequence numbers). Do not use `wrangler rollback` or
+the dashboard's rollback; fix forward with a new deploy, or run `carom-hub reset` to start over.
 
 There is no build step beyond Wrangler's bundler, and `wrangler` is a runtime dependency of
 this package. The Deploy to Cloudflare button reads `.dev.vars.example` to ask for
