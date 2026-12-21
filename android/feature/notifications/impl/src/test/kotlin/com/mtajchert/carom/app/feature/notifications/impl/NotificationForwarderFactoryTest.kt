@@ -29,6 +29,7 @@ class NotificationForwarderFactoryTest {
         images = ImageLoader.None,
         uploader = BlobUploader.None,
         activity = activity,
+        filtered = FilteredKeys(),
     )
 
     private fun TestScope.env() = object : ForwardingEnvironment {

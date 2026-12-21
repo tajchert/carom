@@ -71,6 +71,7 @@ class NotificationForwarder(
     private val images: ImageLoader = ImageLoader.None,
     private val uploader: BlobUploader = BlobUploader.None,
     private val activity: ActivitySignal = NoActivitySignal,
+    private val filtered: FilteredKeys = FilteredKeys(),
 ) {
     private sealed interface Event {
         class Posted(val key: String, val read: suspend () -> NotificationSnapshot?) : Event
@@ -81,7 +82,8 @@ class NotificationForwarder(
     }
 
     private sealed interface Work {
-        class Post(val read: suspend () -> NotificationSnapshot?) : Work
+        /** [catchUp]: shown before the listener connected; sent as a resync copy, never alerting. */
+        class Post(val read: suspend () -> NotificationSnapshot?, val catchUp: Boolean = false) : Work
 
         data object Remove : Work
     }
@@ -158,10 +160,10 @@ class NotificationForwarder(
     }
 
     /**
-     * After the listener (re)connects: forwards what was posted while it was not bound (a reboot,
-     * an app update, process death). Only keys this phone never forwarded; the usual filters,
-     * throttle and duplicate check apply. [active] runs on the consumer, oldest first; null means
-     * the list could not be read.
+     * After the listener (re)connects: sends what was posted while it was not bound (a reboot, an
+     * app update, process death) as SPEC §4.4 resync copies to every desktop, so the Mac adds them
+     * without alerting. Only keys this phone neither forwarded nor saw and filtered; the resync
+     * filters apply. [active] runs on the consumer, oldest first; null means the list could not be read.
      */
     fun catchUp(active: () -> List<Active>?) {
         events.trySend(Event.CatchUp(active))
@@ -169,8 +171,15 @@ class NotificationForwarder(
 
     private suspend fun caughtUp(active: () -> List<Active>?) {
         val list = active() ?: return
-        val known = forwarded.all()
-        for (a in list.filter { it.key !in known }.takeLast(RESYNC_MAX)) submit(a.key, Work.Post(a.read))
+        val known = forwarded.all() + filtered.all()
+        for (a in list.filter { it.key !in known }.takeLast(RESYNC_MAX)) submit(a.key, Work.Post(a.read, catchUp = true))
+    }
+
+    /** Runs on [key]'s worker; a newer state or a removal waiting for the key supersedes the copy. */
+    private suspend fun caughtUpOne(slot: Slot, work: Work.Post) {
+        val n = work.read() ?: return
+        if (synchronized(lock) { slot.work != null }) return
+        resyncOne(onlyTo = null, n)
     }
 
     private suspend fun handle(event: Event) {
@@ -200,7 +209,7 @@ class NotificationForwarder(
         scope.launch {
             for (n in list.take(RESYNC_MAX)) {
                 try {
-                    resyncOne(requester, n)
+                    resyncOne(setOf(requester), n)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -210,15 +219,16 @@ class NotificationForwarder(
         }
     }
 
-    private suspend fun resyncOne(requester: String, n: NotificationSnapshot) {
+    /** Sends a resync copy of [n] to [onlyTo], or to every desktop when null. */
+    private suspend fun resyncOne(onlyTo: Set<String>?, n: NotificationSnapshot) {
         val admitted = admission(n, resync = true) as? Admission.Admitted ?: return
         // Only the per-app icons: they come from the convergent cache; message-scoped images are skipped.
         val sources = n.imageSources.filterKeys { it.convergent && (!admitted.hide || it == ImageSlot.AppIcon) }
         val encoded = loadImages(n.key, sources)
         val refs = if (encoded.isEmpty()) emptyMap() else uploader.upload(encoded)
         val work = Prepared(n.copy(imageSources = emptyMap()), admitted.label, admitted.hide, encoded, UpdateThrottle.Traits(), hash = "")
-        val result = sendBody(work, refs, NotificationMapper.MAX_BODY_BYTES, requester)
-            .let { if (it == SendResult.TooLarge) sendBody(work, refs, NotificationMapper.FALLBACK_BODY_BYTES, requester) else it }
+        val result = sendBody(work, refs, NotificationMapper.MAX_BODY_BYTES, resync = true, onlyTo)
+            .let { if (it == SendResult.TooLarge) sendBody(work, refs, NotificationMapper.FALLBACK_BODY_BYTES, resync = true, onlyTo) else it }
         // The Mac may now show this key, so a later removal must reach it.
         if (result is SendResult.Sent || result is SendResult.Queued) forwarded.add(n.key, env.now())
         after(result)
@@ -250,8 +260,12 @@ class NotificationForwarder(
     private suspend fun admitted(key: String, work: Work.Post): Pending? {
         val n = work.read() ?: return null
         return when (val a = admission(n, resync = false)) {
-            is Admission.Admitted -> Pending(n, a.label, a.hide)
+            is Admission.Admitted -> {
+                filtered.remove(key)
+                Pending(n, a.label, a.hide)
+            }
             is Admission.Skipped -> {
+                filtered.add(key)
                 // A key the Mac may show turned into one that is not forwarded (an answered call is now a
                 // call in progress): withdraw it; a newer state still waiting was already dropped. Only for
                 // ongoing, so pausing or unlocking the phone does not clear what the Mac already shows.
@@ -311,6 +325,8 @@ class NotificationForwarder(
         var start = false
         val slot = synchronized(lock) {
             val s = slots.getOrPut(key) { Slot() }
+            // A catch-up copy never replaces a live state already waiting.
+            if (work is Work.Post && work.catchUp && s.work != null) return
             s.work = work
             if (!s.running) {
                 s.running = true
@@ -334,8 +350,15 @@ class NotificationForwarder(
                 try {
                     if (claim(slot, work)) {
                         when (work) {
-                            Work.Remove -> sendRemoved(key)
-                            is Work.Post -> admitted(key, work)?.let { if (throttled(key, slot, it)) sendPosted(prepare(it)) }
+                            Work.Remove -> {
+                                filtered.remove(key)
+                                sendRemoved(key)
+                            }
+                            is Work.Post -> if (work.catchUp) {
+                                caughtUpOne(slot, work)
+                            } else {
+                                admitted(key, work)?.let { if (throttled(key, slot, it)) sendPosted(prepare(it)) }
+                            }
                         }
                     }
                 } catch (e: CancellationException) {
@@ -398,22 +421,23 @@ class NotificationForwarder(
         work: Prepared,
         refs: Map<ImageSlot, MessageBodies.BlobRef>,
         maxBodyBytes: Int,
-        resyncFor: String? = null,
+        resync: Boolean = false,
+        onlyTo: Set<String>? = null,
     ): SendResult {
         var body = NotificationMapper.posted(work.n, work.appName, work.hide, refs, maxBodyBytes = maxBodyBytes)
-        if (resyncFor != null) body = body.copy(resync = true)
+        if (resync) body = body.copy(resync = true)
         var json = NotificationMapper.postedJson(body)
         if (!MessageTypes.isValidBody(MessageTypes.NOTIFICATION_POSTED, json)) {
             // The Mac would reject the whole message; send what V1 knows instead. A code only, never content.
             env.log("notification_invalid_body")
             json = NotificationMapper.postedJson(NotificationMapper.v1Only(body))
         }
-        if (resyncFor != null) {
+        if (resync) {
             // Not collapsed: the Hub keeps one message per (sender, collapse) whatever the recipients, so a
             // collapse value would replace a queued copy meant for another desktop (SPEC §4.4).
             return sync.send(
                 MessageTypes.NOTIFICATION_POSTED, json,
-                onlyTo = setOf(resyncFor), collapse = false, ttlS = RESYNC_TTL_S,
+                onlyTo = onlyTo, collapse = false, ttlS = RESYNC_TTL_S,
             )
         }
         return sync.send(MessageTypes.NOTIFICATION_POSTED, json)
@@ -458,6 +482,7 @@ class NotificationForwarder(
         private val images: ImageLoader,
         private val uploader: BlobUploader,
         private val activity: Optional<ActivitySignal>,
+        private val filtered: FilteredKeys,
     ) {
         fun create(scope: CoroutineScope, env: ForwardingEnvironment) = NotificationForwarder(
             scope = scope,
@@ -470,6 +495,7 @@ class NotificationForwarder(
             images = images,
             uploader = uploader,
             activity = activity.orElse(NoActivitySignal),
+            filtered = filtered,
         )
     }
 

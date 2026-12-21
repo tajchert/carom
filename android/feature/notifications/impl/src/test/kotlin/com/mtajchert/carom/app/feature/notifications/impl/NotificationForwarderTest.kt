@@ -35,6 +35,7 @@ class NotificationForwarderTest {
     private val apps = FakeNotificationAppsRepository()
     private val prefs = FakeUserPreferencesRepository()
     private val forwardedKeys = FakeForwardedKeys()
+    private val filteredKeys = FilteredKeys()
     private val signal = RecordingSignal()
     private var locked = false
     private val logged = mutableListOf<String>()
@@ -62,6 +63,7 @@ class NotificationForwarderTest {
             images = images,
             uploader = uploader,
             activity = signal,
+            filtered = filteredKeys,
         )
     }
 
@@ -748,7 +750,7 @@ class NotificationForwarderTest {
     }
 
     @Test
-    fun `catch up forwards what was posted while the listener was unbound, through the usual filters`() = runTest {
+    fun `catch up sends what was posted while the listener was unbound as resync copies to every desktop`() = runTest {
         forwarder().onPosted("old") { snapshot(key = "old") }
         runCurrent()
         apps.setMode("com.off", AppForwardingMode.OFF)
@@ -767,8 +769,52 @@ class NotificationForwarderTest {
         runCurrent()
         assertEquals(listOf("old", "new"), fake.sent.map { it.body["key"]!!.jsonPrimitive.content })
         assertEquals("missed", postedText(1))
+        val copy = fake.sent[1]
+        assertEquals("every desktop", null, copy.onlyTo)
+        assertEquals(false, copy.collapse)
+        assertEquals(86_400L, copy.ttlS)
+        assertEquals(true, MessageBodies.fromJson(MessageBodies.NotificationPosted.serializer(), copy.body)!!.resync)
         assertEquals("an already forwarded key is not even read", listOf("new", "off", "own"), reads)
         assertEquals(setOf("old", "new"), forwardedKeys.keys)
+    }
+
+    @Test
+    fun `catch up does not replay what the listener saw and filtered before it was unbound`() = runTest {
+        prefs.setForwardingPaused(true)
+        val before = forwarder()
+        before.onPosted("paused") { snapshot(key = "paused") }
+        before.onPosted("later") { snapshot(key = "later") }
+        runCurrent()
+        before.onRemoved("later") // posted again while unbound: that one is new
+        runCurrent()
+        assertTrue(fake.sent.isEmpty())
+
+        prefs.setForwardingPaused(false)
+        forwarder().catchUp {
+            listOf("paused", "later", "missed").map { key -> NotificationForwarder.Active(key) { snapshot(key = key) } }
+        }
+        runCurrent()
+        assertEquals(listOf("later", "missed"), fake.sent.map { it.body["key"]!!.jsonPrimitive.content })
+        assertTrue(fake.sent.all { it.body["resync"]!!.jsonPrimitive.content.toBoolean() })
+    }
+
+    @Test
+    fun `a catch up copy gives way to a removal or a newer state of its key`() = runTest {
+        val f = forwarder()
+        f.catchUp {
+            listOf(
+                NotificationForwarder.Active("gone") { delay(100); snapshot(key = "gone") },
+                NotificationForwarder.Active("k1") { delay(100); snapshot(text = "stale") },
+            )
+        }
+        runCurrent()
+        f.onRemoved("gone")
+        f.onPosted("k1") { snapshot(text = "fresh") }
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(1, fake.sent.size)
+        assertEquals("fresh", postedText(0))
+        assertTrue("resync" !in fake.sent.single().body)
     }
 
     @Test

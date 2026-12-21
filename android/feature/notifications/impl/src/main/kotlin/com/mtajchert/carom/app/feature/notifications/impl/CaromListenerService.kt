@@ -111,7 +111,8 @@ class CaromListenerService : NotificationListenerService() {
         newScope.launch { activeNotificationsOrEmpty().forEach(mediaBridge::onPosted) }
         // A call or player that was already showing before we connected holds the window now.
         activeNotificationsOrEmpty().forEach { if (it.packageName != packageName) callTracker.onPosted(it) }
-        // Notifications posted while we were not bound (reboot, app update, process death) are forwarded now.
+        // Notifications posted while we were not bound (reboot, app update, process death) reach the Mac now,
+        // as silent resync copies.
         f.catchUp {
             try {
                 val ranking = currentRanking
