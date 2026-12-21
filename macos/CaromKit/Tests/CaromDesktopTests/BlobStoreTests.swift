@@ -79,6 +79,44 @@ private func files(_ dir: URL) -> [String] {
         #expect(await fetcher.calls == ["a"], "a new store reads the disk cache")
     }
 
+    @Test func bigPicturesAndIconsAreDecodedAtTheDisplayedSize() async throws {
+        let dir = tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fetcher = Fetcher()
+        let big = png(2, side: 2000), icon = png(3, side: 512), small = png(4, side: 64)
+        let bigRef = ref("big", for: big), iconRef = ref("icon", for: icon), smallRef = ref("small", for: small)
+        await fetcher.set("big", big)
+        await fetcher.set("icon", icon)
+        await fetcher.set("small", small)
+        let store = BlobStore(directory: dir) { await fetcher.fetch($0) }
+        await store.noteIcons([iconRef])
+
+        func pixels(_ image: NSImage?) throws -> Int {
+            try #require(image?.cgImage(forProposedRect: nil, context: nil, hints: nil)).width
+        }
+        #expect(try pixels(await store.image(for: bigRef)) == BlobStore.maxPicturePixels)
+        #expect(try pixels(await store.image(for: iconRef)) == BlobStore.maxIconPixels)
+        #expect(try pixels(await store.image(for: smallRef)) == 64, "never upscaled")
+    }
+
+    @Test func memoryCacheIsLimitedByBytes() async {
+        let dir = tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fetcher = Fetcher()
+        // Each 100 px image decodes to 40 000 bytes or a little more (row padding).
+        let images = (0..<4).map { png(10 + $0, side: 100) }
+        let refs = images.enumerated().map { ref("i\($0.offset)", for: $0.element) }
+        for (i, data) in images.enumerated() { await fetcher.set("i\(i)", data) }
+        let store = BlobStore(directory: dir, memoryLimitBytes: 100_000) { await fetcher.fetch($0) }
+        for r in refs { _ = await store.image(for: r) }
+        #expect(await store.memoryBytes <= 100_000)
+        #expect(await store.memoryBytes > 0)
+        // The newest two are still in memory, the oldest comes from the disk cache, not the Hub.
+        _ = await store.image(for: refs[3])
+        _ = await store.image(for: refs[0])
+        #expect(await fetcher.calls == ["i0", "i1", "i2", "i3"])
+    }
+
     @Test func missingBlobGivesNilAndIsRetried() async {
         let dir = tempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
