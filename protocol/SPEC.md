@@ -334,6 +334,10 @@ desktop, with TTL 1 day and no collapse value: the Hub keeps one message per (`f
 collapse) whatever the recipients (§3.2), so a collapse value would replace a queued copy
 meant for another desktop.
 
+A phone may also send such copies unasked, to every desktop, for notifications that were
+already showing when it started listening (after a reboot, an app update or a rebind), so a
+receiver accepts a `resync` copy whether or not it sent a request.
+
 A receiver adds a `resync` copy only if it does not already hold that key, since a live post
 that arrived first is newer. It never alerts for it: no banner, sound or other presentation.
 The copy's `posted_at` stays the notification's original time, and the desktop can reply to
