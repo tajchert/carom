@@ -20,7 +20,7 @@ import javax.inject.Singleton
 
 /**
  * Background fallback for sending (docs/CLIENTS.md "Sending"): posts due outbox items with a
- * network constraint and exponential backoff, then fetches (piggyback).
+ * network constraint and exponential backoff, then fetches (piggyback) when it sent something.
  */
 @HiltWorker
 class OutboxWorker @AssistedInject constructor(
@@ -29,16 +29,22 @@ class OutboxWorker @AssistedInject constructor(
     private val sync: CaromSync,
 ) : CoroutineWorker(context, params) {
 
-    override suspend fun doWork(): Result {
-        val flush = sync.flushOutbox()
-        sync.fetchMessages()
-        // Items still pending (their own backoff is in the future) ride on WorkManager's backoff.
-        return if (flush.nextAttemptAt == null) Result.success() else Result.retry()
-    }
+    override suspend fun doWork(): Result = if (flushOutbox(sync)) Result.retry() else Result.success()
 
     companion object {
         const val UNIQUE_NAME = "carom-outbox"
     }
+}
+
+/**
+ * One outbox round; true when items are still pending, which then ride on WorkManager's backoff.
+ * Requests queued while a round runs are appended behind it and often find nothing to send, so
+ * only a round that sent something fetches.
+ */
+internal suspend fun flushOutbox(sync: CaromSync): Boolean {
+    val flush = sync.flushOutbox()
+    if (flush.sent > 0) sync.fetchMessages()
+    return flush.nextAttemptAt != null
 }
 
 /** Schedules background sync work (docs/CLIENTS.md "Connection policy (phone)"). */
@@ -72,7 +78,7 @@ class WorkManagerSyncScheduler @Inject constructor(
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .addTag(TAG)
             .build()
-        workManager.enqueueUniqueWork(OutboxWorker.UNIQUE_NAME, ExistingWorkPolicy.REPLACE, request)
+        workManager.enqueueUniqueWork(OutboxWorker.UNIQUE_NAME, OUTBOX_POLICY, request)
     }
 
     override fun scheduleFetch() {
@@ -90,7 +96,13 @@ class WorkManagerSyncScheduler @Inject constructor(
         workManager.cancelAllWorkByTag(TAG)
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * REPLACE cancelled a running flush mid-POST and reset its backoff; KEEP would drop a request
+         * made after a running flush read the outbox. Appending behind it can do neither.
+         */
+        val OUTBOX_POLICY = ExistingWorkPolicy.APPEND_OR_REPLACE
+
         const val BACKOFF_SECONDS = 30L
         const val TAG = "carom-sync"
     }
