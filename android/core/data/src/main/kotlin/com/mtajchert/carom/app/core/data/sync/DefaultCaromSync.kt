@@ -60,8 +60,8 @@ fun interface LocalStateWiper {
  * The [CaromSync] implementation. Platform-free: everything it touches is an interface, so it
  * runs unchanged in JVM tests against fakes and against an in-memory Hub.
  *
- * Three locks keep work ordered without risking deadlock (none is taken while holding a later one):
- * outbox posting, receiving, then directory/keyring.
+ * Four locks keep work ordered without risking deadlock (none is taken while holding one listed after it):
+ * posting or receiving (never held together), then directory/keyring, then the outbox.
  *
  * SPEC behaviours implemented here, beyond plain send/receive:
  * - §3.3 rule 7 / SPEC V2 §3.5: dismiss, action, action result and media command replies are bound to the message they answer.
