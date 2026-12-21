@@ -38,7 +38,7 @@ class AndroidKeystoreCipher(private val alias: String = DEFAULT_ALIAS) : VaultCi
         try {
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, ciphertext, 0, IV_LENGTH))
         } catch (e: KeyPermanentlyInvalidatedException) {
-            throw VaultUnreadableException("vault key invalidated", e)
+            throw VaultUnreadableException("vault key invalidated", e, invalidated = true)
         }
         cipher.updateAAD(aad)
         return cipher.doFinal(ciphertext, IV_LENGTH, ciphertext.size - IV_LENGTH)

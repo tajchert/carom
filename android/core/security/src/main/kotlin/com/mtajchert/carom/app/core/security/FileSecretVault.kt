@@ -26,9 +26,8 @@ interface VaultCipher {
     fun encrypt(plaintext: ByteArray, aad: ByteArray): ByteArray
 
     /**
-     * @throws AEADBadTagException or [VaultUnreadableException] when the data can never be opened
-     *   (failed authentication, key gone or invalidated); any other [GeneralSecurityException] is
-     *   treated as transient.
+     * @throws AEADBadTagException when the data fails authentication, [VaultUnreadableException] when the
+     *   key is missing or invalidated; any other [GeneralSecurityException] is treated as transient.
      */
     fun decrypt(ciphertext: ByteArray, aad: ByteArray): ByteArray
 
@@ -36,8 +35,15 @@ interface VaultCipher {
     fun destroyKey()
 }
 
-/** The stored vault can never be decrypted: its key is missing or permanently invalidated. */
-class VaultUnreadableException(message: String, cause: Throwable? = null) : GeneralSecurityException(message, cause)
+/**
+ * The stored vault cannot be decrypted. [invalidated] means the key is permanently invalidated;
+ * otherwise the key was reported missing, which can be transient on some Android versions.
+ */
+class VaultUnreadableException(
+    message: String,
+    cause: Throwable? = null,
+    val invalidated: Boolean = false,
+) : GeneralSecurityException(message, cause)
 
 /** The vault could not be read right now (Keystore or file error); the file is left in place. */
 class VaultUnavailableException(cause: Throwable) : IOException("vault temporarily unavailable", cause)
@@ -68,6 +74,7 @@ class FileSecretVault(
         withContext(ioDispatcher) {
             file.delete()
             File(file.path + TMP_SUFFIX).delete()
+            File(file.path + UNREADABLE_SUFFIX).delete()
             runCatching { cipher.destroyKey() }
         }
         state.value = VaultContents()
@@ -75,26 +82,36 @@ class FileSecretVault(
 
     private suspend fun loadLocked(): VaultContents {
         state.value?.let { return it }
-        var attempt = 0
-        while (true) {
-            val loaded = try {
-                withContext(ioDispatcher) { read() }
-            } catch (e: GeneralSecurityException) {
-                if (++attempt >= READ_ATTEMPTS) throw VaultUnavailableException(e)
-                null
-            } catch (e: IOException) {
-                if (++attempt >= READ_ATTEMPTS) throw VaultUnavailableException(e)
-                null
-            }
-            if (loaded != null) {
+        var alwaysMissing = true
+        var last: Exception? = null
+        for (attempt in 0 until READ_ATTEMPTS) {
+            if (attempt > 0) delay(RETRY_DELAY_MS * attempt)
+            try {
+                val loaded = withContext(ioDispatcher) { read() }
                 state.value = loaded
                 return loaded
+            } catch (e: VaultUnreadableException) {
+                last = e
+            } catch (e: GeneralSecurityException) {
+                alwaysMissing = false
+                last = e
+            } catch (e: IOException) {
+                alwaysMissing = false
+                last = e
             }
-            delay(RETRY_DELAY_MS * attempt)
         }
+        if (!alwaysMissing) throw VaultUnavailableException(checkNotNull(last))
+        // Every attempt said the key is gone: start over, but keep the file in case the key comes back.
+        withContext(ioDispatcher) {
+            if (!file.renameTo(File(file.path + UNREADABLE_SUFFIX))) throw VaultUnavailableException(checkNotNull(last))
+        }
+        return VaultContents().also { state.value = it }
     }
 
-    /** Transient Keystore and IO errors propagate; only provably unusable data is discarded. */
+    /**
+     * Transient Keystore and IO errors propagate, and so does a missing key (the caller decides);
+     * only provably unusable data is discarded.
+     */
     private fun read(): VaultContents {
         if (!file.exists()) return VaultContents()
         val bytes = file.readBytes()
@@ -102,8 +119,9 @@ class FileSecretVault(
             cipher.decrypt(bytes, AAD)
         } catch (_: AEADBadTagException) {
             return unusable()
-        } catch (_: VaultUnreadableException) {
-            return unusable()
+        } catch (e: VaultUnreadableException) {
+            if (e.invalidated) return unusable()
+            throw e
         }
         return try {
             decode(plaintext.decodeToString())
@@ -171,6 +189,7 @@ class FileSecretVault(
 
     private companion object {
         const val TMP_SUFFIX = ".tmp"
+        const val UNREADABLE_SUFFIX = ".unreadable"
         const val READ_ATTEMPTS = 3
         const val RETRY_DELAY_MS = 200L
         val AAD = "carom/android/vault/v1".encodeToByteArray()

@@ -98,6 +98,36 @@ class FileSecretVaultTest {
     }
 
     @Test
+    fun `a key reported missing once does not discard the vault`() = scope.runTest {
+        vault().update { it.copy(deviceToken = "t") }
+        val flaky = FlakyCipher(cipher, failures = 1) { VaultUnreadableException("vault key missing") }
+        assertEquals("t", vault(flaky).load().deviceToken)
+        assertTrue(file.exists())
+    }
+
+    @Test
+    fun `a key missing on every attempt sets the vault aside instead of deleting it`() = scope.runTest {
+        vault().update { it.copy(deviceToken = "t") }
+        File(file.path + ".unreadable").writeText("older copy")
+        val missing = FlakyCipher(cipher, failures = Int.MAX_VALUE) { VaultUnreadableException("vault key missing") }
+        assertNull(vault(missing).load().deviceToken)
+        assertFalse(file.exists())
+        val aside = File(file.path + ".unreadable")
+        assertTrue(aside.exists())
+        aside.renameTo(file)
+        assertEquals("t", vault().load().deviceToken)
+    }
+
+    @Test
+    fun `an invalidated key discards the vault`() = scope.runTest {
+        vault().update { it.copy(deviceToken = "t") }
+        val invalidated = FlakyCipher(cipher, failures = Int.MAX_VALUE) { VaultUnreadableException("invalidated", invalidated = true) }
+        assertNull(vault(invalidated).load().deviceToken)
+        assertFalse(file.exists())
+        assertFalse(File(file.path + ".unreadable").exists())
+    }
+
+    @Test
     fun `a write leaves no temporary file behind`() = scope.runTest {
         vault().update { it.copy(deviceToken = "t") }
         vault().update { it.copy(deviceToken = "u") }
