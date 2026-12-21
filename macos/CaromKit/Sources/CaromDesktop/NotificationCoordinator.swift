@@ -408,16 +408,22 @@ public final class NotificationCoordinator {
     }
 
     /// Forgets cards past `maxCardAge`, then the oldest past `maxCards`. Cards on the panel stay.
+    /// Trimmed cards leave Notification Center too, so a click there can't open a forgotten card.
     private func trimCards(keeping newest: String) {
         let cutoff = now().addingTimeInterval(-Double(options.maxCardAge.components.seconds))
         for (id, card) in cards where card.receivedAt < cutoff && id != newest && !onPanel.contains(id) {
-            forget(id)
+            trim(card)
         }
         let excess = cards.count - options.maxCards
         guard excess > 0 else { return }
         let oldest = cards.values.filter { $0.id != newest && !onPanel.contains($0.id) }
             .sorted { $0.receivedAt < $1.receivedAt }.prefix(excess)
-        for card in oldest { forget(card.id) }
+        for card in oldest { trim(card) }
+    }
+
+    private func trim(_ card: CardItem) {
+        native.withdraw(phoneId: card.phoneId, key: card.posted.key)
+        forget(card.id)
     }
 
     private func forget(_ id: String) {
