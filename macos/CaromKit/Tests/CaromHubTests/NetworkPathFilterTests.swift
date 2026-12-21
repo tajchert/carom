@@ -25,6 +25,14 @@ struct NetworkPathFilterTests {
         #expect(filter.settled(filter.update(wifi)) == nil)
     }
 
+    @Test("a secondary interface coming or going is not a new path")
+    func ignoresSecondaryInterfaces() {
+        var filter = NetworkPathFilter()
+        #expect(filter.settled(filter.update(wifi)) == wifi)
+        #expect(filter.settled(filter.update(NetworkPath(isSatisfied: true, interfaces: ["en0", "utun3"]))) == nil)
+        #expect(filter.settled(filter.update(wifi)) == nil)
+    }
+
     @Test("a burst of updates settles into one report, or none if it ends where it began")
     func settlesBursts() {
         var filter = NetworkPathFilter()

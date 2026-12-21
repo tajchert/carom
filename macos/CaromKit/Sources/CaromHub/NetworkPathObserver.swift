@@ -13,14 +13,21 @@ public struct NetworkPath: Sendable, Equatable {
         self.interfaces = interfaces
     }
 
+    /// Only the status and the preferred interface matter for the socket: a secondary
+    /// interface (an idle utun, a second Wi-Fi) coming or going doesn't move its route.
+    func sameRoute(as other: NetworkPath?) -> Bool {
+        guard let other else { return false }
+        return isSatisfied == other.isSatisfied && interfaces.first == other.interfaces.first
+    }
+
     init(_ path: Network.NWPath) {
         let usable = path.status == .satisfied
         self.init(isSatisfied: usable, interfaces: usable ? path.availableInterfaces.map(\.name) : [])
     }
 }
 
-/// Lets a path through once it has stayed the same for `settle`, and only when it differs from
-/// the last one let through, so the burst of updates during a switch causes one reconnect.
+/// Lets a path through once it has stayed the same for `settle`, and only when its route differs
+/// from the last one let through, so the burst of updates during a switch causes one reconnect.
 struct NetworkPathFilter {
     private(set) var lastEmitted: NetworkPath?
     private var pending: NetworkPath?
@@ -35,7 +42,7 @@ struct NetworkPathFilter {
 
     /// The path to report, if no update arrived since `generation` and it is new.
     mutating func settled(_ generation: Int) -> NetworkPath? {
-        guard generation == self.generation, let pending, pending != lastEmitted else { return nil }
+        guard generation == self.generation, let pending, !pending.sameRoute(as: lastEmitted) else { return nil }
         lastEmitted = pending
         self.pending = nil
         return pending
