@@ -642,6 +642,45 @@ class NotificationForwarderTest {
     }
 
     @Test
+    fun `catch up forwards what was posted while the listener was unbound, through the usual filters`() = runTest {
+        forwarder().onPosted { snapshot(key = "old") }
+        runCurrent()
+        apps.setMode("com.off", AppForwardingMode.OFF)
+
+        // The listener reconnected after a reboot: "old" was forwarded before, the rest is new.
+        val reads = mutableListOf<String>()
+        fun active(n: NotificationSnapshot) = NotificationForwarder.Active(n.key) { reads += n.key; n }
+        forwarder().catchUp {
+            listOf(
+                active(snapshot(key = "old", text = "changed")),
+                active(snapshot(key = "new", text = "missed")),
+                active(snapshot(key = "off", pkg = "com.off")),
+                active(snapshot(key = "own", pkg = "com.mtajchert.carom.app")),
+            )
+        }
+        runCurrent()
+        assertEquals(listOf("old", "new"), fake.sent.map { it.body["key"]!!.jsonPrimitive.content })
+        assertEquals("missed", postedText(1))
+        assertEquals("an already forwarded key is not even read", listOf("new", "off", "own"), reads)
+        assertEquals(setOf("old", "new"), forwardedKeys.keys)
+    }
+
+    @Test
+    fun `catch up with an unreadable list or a failing read sends what it can`() = runTest {
+        val f = forwarder()
+        f.catchUp { null }
+        f.catchUp {
+            listOf(
+                NotificationForwarder.Active("bad") { throw IllegalStateException("bad extras") },
+                NotificationForwarder.Active("k1") { snapshot() },
+            )
+        }
+        runCurrent()
+        assertEquals(1, fake.sent.size)
+        assertEquals(listOf("notification_failed IllegalStateException"), logged)
+    }
+
+    @Test
     fun `a key that had no recipients is not removed later`() = runTest {
         val f = forwarder()
         fake.nextSendResult = SendResult.NoRecipients

@@ -1,6 +1,7 @@
 package com.mtajchert.carom.app.feature.notifications.impl
 
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -42,6 +43,7 @@ class CaromListenerService : NotificationListenerService() {
 
     private var scope: CoroutineScope? = null
     private var forwarder: NotificationForwarder? = null
+    private val rebind = RebindGate()
 
     private val control = object : ActiveNotificationsBridge.Listener {
         override fun isActive(key: String): Boolean = try {
@@ -66,10 +68,10 @@ class CaromListenerService : NotificationListenerService() {
 
         override fun reconnect() {
             Log.i(TAG, "listener_rebind")
-            val component = ComponentName(this@CaromListenerService, CaromListenerService::class.java)
+            rebind.onRequested()
             try {
                 requestUnbind()
-                requestRebind(component)
+                requestRebind(component())
             } catch (_: RuntimeException) {
                 Log.i(TAG, "listener_rebind_failed")
             }
@@ -96,6 +98,7 @@ class CaromListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        rebind.onConnected()
         scope?.cancel()
         val newScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope = newScope
@@ -108,6 +111,20 @@ class CaromListenerService : NotificationListenerService() {
         newScope.launch { activeNotificationsOrEmpty().forEach(mediaBridge::onPosted) }
         // A call or player that was already showing before we connected holds the window now.
         activeNotificationsOrEmpty().forEach { if (it.packageName != packageName) callTracker.onPosted(it) }
+        // Notifications posted while we were not bound (reboot, app update, process death) are forwarded now.
+        f.catchUp {
+            try {
+                val ranking = currentRanking
+                activeNotifications.orEmpty()
+                    .filter { it.packageName != packageName }
+                    .sortedBy { it.postTime }
+                    .map { sbn -> NotificationForwarder.Active(sbn.key) { read(sbn, ranking) } }
+            } catch (_: SecurityException) {
+                null // access was revoked
+            } catch (_: RuntimeException) {
+                null // the binder went away
+            }
+        }
         // Removals that happened while we were not bound (reconnect, process death) are sent now.
         f.reconcile {
             try {
@@ -123,6 +140,24 @@ class CaromListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         stop()
         super.onListenerDisconnected()
+        // The system unbinds a listener on its own at times (low memory, an update of the notification
+        // service); ask to be bound again unless access was revoked or a rebind is already pending.
+        if (rebind.onDisconnected(accessGranted())) {
+            Log.i(TAG, "listener_rebind")
+            try {
+                requestRebind(component())
+            } catch (_: RuntimeException) {
+                Log.i(TAG, "listener_rebind_failed")
+            }
+        }
+    }
+
+    private fun component() = ComponentName(this, CaromListenerService::class.java)
+
+    private fun accessGranted(): Boolean = try {
+        getSystemService(NotificationManager::class.java)?.isNotificationListenerAccessGranted(component()) == true
+    } catch (_: RuntimeException) {
+        false
     }
 
     override fun onDestroy() {
@@ -136,13 +171,14 @@ class CaromListenerService : NotificationListenerService() {
         if (sbn.packageName == packageName) return
         mediaBridge.onPosted(sbn)
         callTracker.onPosted(sbn)
-        f.onPosted {
-            snapshot(sbn, rankingMap ?: currentRanking).also {
-                // Android 15+ hid the content: offer code forwarding (spec §5.2). No content is passed on.
-                if (it.redacted) redactionPrompt.onRedacted()
-            }
-        }
+        f.onPosted { read(sbn, rankingMap ?: currentRanking) }
     }
+
+    private fun read(sbn: StatusBarNotification, map: RankingMap?): NotificationSnapshot =
+        snapshot(sbn, map).also {
+            // Android 15+ hid the content: offer code forwarding (spec §5.2). No content is passed on.
+            if (it.redacted) redactionPrompt.onRedacted()
+        }
 
     private fun snapshot(sbn: StatusBarNotification, map: RankingMap?): NotificationSnapshot {
         val ranking = Ranking()
@@ -191,6 +227,31 @@ class CaromListenerService : NotificationListenerService() {
 
     private companion object {
         const val TAG = "CaromListener"
+    }
+}
+
+/**
+ * Decides whether a listener disconnect asks the system to bind again: not when access was
+ * revoked, and not while a rebind is still pending (our own unbind, or one already requested),
+ * so disconnects never pile up rebind requests.
+ */
+internal class RebindGate {
+    @Volatile private var pending = false
+
+    fun onConnected() {
+        pending = false
+    }
+
+    /** We unbind and rebind ourselves; the disconnect that follows must not request another rebind. */
+    fun onRequested() {
+        pending = true
+    }
+
+    /** True when the caller should request a rebind now. */
+    fun onDisconnected(accessGranted: Boolean): Boolean {
+        if (!accessGranted || pending) return false
+        pending = true
+        return true
     }
 }
 

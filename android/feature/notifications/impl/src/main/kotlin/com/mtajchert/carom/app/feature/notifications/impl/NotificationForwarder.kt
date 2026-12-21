@@ -73,6 +73,7 @@ class NotificationForwarder(
         class Posted(val read: suspend () -> NotificationSnapshot?) : Event
         class Removed(val key: String) : Event
         class Reconcile(val activeKeys: () -> Set<String>?) : Event
+        class CatchUp(val active: () -> List<Active>?) : Event
         class Resync(val requester: String, val active: () -> List<NotificationSnapshot>?) : Event
     }
 
@@ -97,6 +98,9 @@ class NotificationForwarder(
         /** Wakes a worker that waits for the throttle window: a newer state may skip the wait. */
         val wake = Channel<Unit>(Channel.CONFLATED)
     }
+
+    /** A notification that is showing when the listener connects; [read] runs on the consumer. */
+    class Active(val key: String, val read: suspend () -> NotificationSnapshot?)
 
     private val events = Channel<Event>(Channel.UNLIMITED)
 
@@ -141,11 +145,36 @@ class NotificationForwarder(
         events.trySend(Event.Reconcile(activeKeys))
     }
 
+    /**
+     * After the listener (re)connects: forwards what was posted while it was not bound (a reboot,
+     * an app update, process death). Only keys this phone never forwarded; the usual filters,
+     * throttle and duplicate check apply. [active] runs on the consumer, oldest first; null means
+     * the list could not be read.
+     */
+    fun catchUp(active: () -> List<Active>?) {
+        events.trySend(Event.CatchUp(active))
+    }
+
+    private suspend fun caughtUp(active: () -> List<Active>?) {
+        val list = active() ?: return
+        val known = forwarded.all()
+        for (a in list.filter { it.key !in known }.takeLast(RESYNC_MAX)) {
+            try {
+                a.read()?.let { posted(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                env.log("notification_failed", e.javaClass.simpleName)
+            }
+        }
+    }
+
     private suspend fun handle(event: Event) {
         when (event) {
             is Event.Posted -> event.read()?.let { posted(it) }
             is Event.Removed -> submit(event.key, Work.Remove)
             is Event.Resync -> resynced(event.requester, event.active)
+            is Event.CatchUp -> caughtUp(event.active)
             is Event.Reconcile -> event.activeKeys()?.let { active ->
                 for (key in forwarded.all() - active) submit(key, Work.Remove)
             }
