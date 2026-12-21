@@ -4,7 +4,7 @@ import { runInDurableObject } from "cloudflare:test";
 import type { Hub } from "../src/hub";
 import { setupFingerprint } from "../src/token";
 import { TEST_SETUP_TOKEN } from "./constants";
-import { api, call, expectError, hubSql, hubStub, pairDevice, setupFirstDevice, setupTokenBody, TestDevice, wipeHub } from "./helpers";
+import { api, call, expectError, hubSql, hubStub, measureSql, pairDevice, setupFirstDevice, setupTokenBody, TestDevice, wipeHub } from "./helpers";
 
 beforeEach(wipeHub);
 
@@ -49,6 +49,18 @@ describe("POST /v1/setup", () => {
     const { devices } = await call("GET", "/v1/devices", { token: again.token });
     expect(devices.map((d: { id: string }) => d.id)).toEqual([device.id]);
     expect(await hubSql("SELECT id FROM devices")).toEqual([{ id: device.id }]);
+    // The token has been used, so a late duplicate of the setup call cannot replace it.
+    await expectError(api("POST", "/v1/setup", { body: { ...setupTokenBody(), ...device.keys } }), 409, "conflict");
+    expect((await call("GET", "/v1/devices", { token: again.token })).devices).toHaveLength(1);
+  });
+
+  it("refuses a repeat once the device has used its token, writing the seal once", async () => {
+    const device = await setupFirstDevice();
+    const first = await measureSql(() => call("GET", "/v1/devices", { token: device.token }));
+    const later = await measureSql(() => call("GET", "/v1/devices", { token: device.token }));
+    expect(later.rowsWritten).toBe(0);
+    expect(first.rowsWritten).toBe(1);
+    await expectError(api("POST", "/v1/setup", { body: { ...setupTokenBody(), ...device.keys } }), 409, "conflict");
   });
 
   it("refuses any other repeat with 409", async () => {

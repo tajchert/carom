@@ -592,12 +592,13 @@ It is compared in constant time against its SHA-256. Once setup succeeds, `claim
 stored, together with a fingerprint of the secret:
 `b64(SHA-256(lp("carom/v1/setup-fingerprint") || lp(UTF8(SETUP_TOKEN))))`.
 
-A setup whose response was lost may be repeated. `POST /v1/setup` repeated with the same setup
-token and the same `sign_pub` (and `kx_pub`) as the device that claimed the Hub, while that
-device is the Hub's only device, succeeds again with a normal setup response. The newly issued
+A setup whose response was lost may be repeated. `POST /v1/setup` with the setup token succeeds
+again with a normal setup response while the Hub's only device is active, has the same `sign_pub`
+and `kx_pub`, and no request has yet been authenticated with a device token. The newly issued
 token replaces the old one, which stops working. Any other setup on a claimed Hub answers
-`409 conflict`, including a repeat once a second device exists or a pairing candidate is
-pending. So a first device persists its keys and the setup token before calling setup, retries
+`409 conflict`, including a repeat once a second device exists, a pairing candidate is pending,
+or the device has made one authenticated request (so a late duplicate of the setup call cannot
+replace a token already in use). So a first device persists its keys and the setup token before calling setup, retries
 with them after a network error, and deletes the setup token once it has its token.
 
 There is no reset route. Resetting the Hub means changing the `SETUP_TOKEN` secret (the

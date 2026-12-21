@@ -16,7 +16,7 @@ import { closeRevoked, deviceOf } from "./sockets";
 import { earliestBlobExpiry, purgeExpiredBlobs } from "./store/blobs";
 import { getDevice, touchLastSeen, type DeviceRow } from "./store/devices";
 import { earliestMessageExpiry, purgeExpired } from "./store/messages";
-import { SETUP_FINGERPRINT_KEY, deleteMetaExceptSchema, getMeta, isClaimed, setMeta } from "./store/meta";
+import { SETUP_FINGERPRINT_KEY, SETUP_SEALED_KEY, deleteMetaExceptSchema, getMeta, isClaimed, setMeta } from "./store/meta";
 import { earliestPairingExpiry, expirePairings } from "./store/pairings";
 import { setupFingerprint } from "./token";
 import { isObject } from "./validate";
@@ -50,6 +50,8 @@ export class Hub extends DurableObject<Env> {
   private readonly runtime: HubRuntime;
   /** The fingerprint of the SETUP_TOKEN last seen, so it is hashed once per token. */
   private fingerprint: { token: string; value: string } | null = null;
+  /** Whether meta already holds SETUP_SEALED_KEY, so it is read once per wake, not per request. */
+  private sealed = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -58,7 +60,7 @@ export class Hub extends DurableObject<Env> {
       ctx,
       env,
       scheduleAlarm: () => scheduleAlarm(ctx.storage),
-      wipe: () => wipe(ctx),
+      wipe: () => this.wipe(),
     };
     // Answered by the runtime without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -82,7 +84,12 @@ export class Hub extends DurableObject<Env> {
     if (!isClaimed(this.runtime.sql)) return;
     const stored = getMeta(this.runtime.sql, SETUP_FINGERPRINT_KEY);
     if (stored === null) setMeta(this.runtime.sql, SETUP_FINGERPRINT_KEY, this.fingerprint.value);
-    else if (stored !== this.fingerprint.value) await wipe(this.ctx);
+    else if (stored !== this.fingerprint.value) await this.wipe();
+  }
+
+  private async wipe(): Promise<void> {
+    this.sealed = false;
+    await wipe(this.ctx);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -111,6 +118,10 @@ export class Hub extends DurableObject<Env> {
     }
     if (auth === "device" && device.status !== "active") {
       throw new HttpError("forbidden", "a pending device may only fetch its welcome");
+    }
+    if (!this.sealed) {
+      if (getMeta(sql, SETUP_SEALED_KEY) === null) setMeta(sql, SETUP_SEALED_KEY, "1");
+      this.sealed = true;
     }
     touchLastSeen(sql, device, now);
     return device;

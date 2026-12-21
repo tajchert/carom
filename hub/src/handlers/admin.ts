@@ -6,7 +6,7 @@ import { jurisdictionOf, setupTokenOf } from "../config";
 import { HttpError } from "../errors";
 import { deviceIdFor } from "../ids";
 import { insertDevice, setTokenHash, type DeviceRow } from "../store/devices";
-import { SETUP_FINGERPRINT_KEY, isClaimed, setMeta } from "../store/meta";
+import { SETUP_FINGERPRINT_KEY, SETUP_SEALED_KEY, getMeta, isClaimed, setMeta } from "../store/meta";
 import { b64decode, b64encode } from "../encoding";
 import { mintToken, setupFingerprint, setupTokenMatches, tokenHash } from "../token";
 import { expectB64, expectKeys, expectObject, expectString, readJson } from "../validate";
@@ -32,10 +32,11 @@ async function checkSetupToken(env: Env, presented: unknown): Promise<void> {
 }
 
 /**
- * The device that claimed the Hub, when it is still the Hub's only device and has these keys
+ * The Hub's only device, when it is active, has these keys and has not used its token yet
  * (SPEC §6): a setup whose response was lost may be repeated by it.
  */
 function repeatOf(sql: SqlStorage, signPub: string, kxPub: string): DeviceRow | null {
+  if (getMeta(sql, SETUP_SEALED_KEY) !== null) return null;
   const rows = sql.exec<DeviceRow>("SELECT * FROM devices LIMIT 2").toArray();
   const only = rows.length === 1 ? rows[0]! : null;
   return only?.status === "active" && only.sign_pub === signPub && only.kx_pub === kxPub ? only : null;
