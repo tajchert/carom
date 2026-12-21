@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
+import java.io.IOException
 import javax.inject.Inject
 import com.mtajchert.carom.app.core.protocol.DeviceKind as WireDeviceKind
 
@@ -35,12 +36,28 @@ class DefaultSessionRepository @Inject constructor(
     ) { contents, prefs ->
         val identity = contents.identity
         val key = contents.currentKey
-        val hub = prefs.hubUrl
+        val hub = if (identity != null && contents.isComplete) repairHubUrl(identity.deviceId, contents.hubUrl, prefs.hubUrl) else prefs.hubUrl
         if (identity == null || key == null || contents.deviceToken == null || hub == null) {
             SessionState.NotPaired
         } else {
             SessionState.Paired(hubUrl = hub, deviceId = identity.deviceId, deviceName = prefs.deviceName, kv = key.kv)
         }
+    }
+
+    /**
+     * Keeps the Hub URL in both stores for a complete vault: restores the preference after a crash
+     * between the vault write and the preference write, and backfills the vault on older installs.
+     */
+    private suspend fun repairHubUrl(deviceId: String, inVault: String?, inPrefs: String?): String? {
+        if (inPrefs == null && inVault != null) preferences.setEnrollment(inVault, deviceId)
+        if (inVault == null && inPrefs != null) {
+            try {
+                vault.update { if (it.identity?.deviceId == deviceId && it.hubUrl == null) it.copy(hubUrl = inPrefs) else it }
+            } catch (_: IOException) {
+                // Best effort; retried on the next start.
+            }
+        }
+        return inPrefs ?: inVault
     }
 }
 

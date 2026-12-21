@@ -41,6 +41,8 @@ data class VaultContents(
     val deviceToken: String? = null,
     val groupKeys: List<StoredGroupKey> = emptyList(),
     val pendingSetup: PendingSetup? = null,
+    /** The Hub this identity is enrolled with, written together with it so it cannot be lost alone. */
+    val hubUrl: String? = null,
 ) {
     /** The newest group key; new messages are always sealed with it (SPEC §5.5). */
     val currentKey: StoredGroupKey? get() = groupKeys.maxByOrNull { it.kv }

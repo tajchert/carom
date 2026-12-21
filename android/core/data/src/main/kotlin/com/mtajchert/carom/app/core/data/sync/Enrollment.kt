@@ -18,6 +18,7 @@ import com.mtajchert.carom.app.core.protocol.WelcomeKey
 import com.mtajchert.carom.app.core.protocol.code
 import com.mtajchert.carom.app.core.security.PendingSetup
 import com.mtajchert.carom.app.core.security.SecretVault
+import com.mtajchert.carom.app.core.security.VaultContents
 import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
@@ -105,7 +106,7 @@ class Enrollment(
 
     private suspend fun setUp(payload: QrPayload.Setup, deviceName: String): EnrollmentResult {
         val current = vault.load()
-        if (current.isComplete) return EnrollmentResult.Failed(EnrollmentError.ALREADY_PAIRED)
+        if (current.isUsable) return EnrollmentResult.Failed(EnrollmentError.ALREADY_PAIRED)
         val identity = current.pendingSetup?.takeIf { it.hubUrl == payload.hub }?.identity
             ?: Identity.generate(rng).also { generated ->
                 vault.update { it.copy(pendingSetup = PendingSetup(payload.hub, generated)) }
@@ -119,7 +120,7 @@ class Enrollment(
         if (credentials.deviceId != identity.deviceId) return EnrollmentResult.Failed(EnrollmentError.VERIFICATION_FAILED)
         val now = clock.now()
         vault.update {
-            it.copy(identity = identity, deviceToken = credentials.token, groupKeys = emptyList(), pendingSetup = null)
+            it.copy(identity = identity, deviceToken = credentials.token, groupKeys = emptyList(), pendingSetup = null, hubUrl = payload.hub)
                 .withGroupKey(1, rng.bytes(Protocol.KEY_LENGTH), now)
         }
         return finish(payload.hub, identity.deviceId, deviceName)
@@ -133,7 +134,7 @@ class Enrollment(
         vaultReadable { joinGroup(payload, deviceName, onAccepted) }
 
     private suspend fun joinGroup(payload: QrPayload.Pair, deviceName: String, onAccepted: (fingerprint: String) -> Unit): EnrollmentResult {
-        if (vault.load().isComplete) return EnrollmentResult.Failed(EnrollmentError.ALREADY_PAIRED)
+        if (vault.load().isUsable) return EnrollmentResult.Failed(EnrollmentError.ALREADY_PAIRED)
         val identity = Identity.generate(rng)
         val anonymous = hubFactory.client(payload.hub) { null }
         val credentials = try {
@@ -160,7 +161,7 @@ class Enrollment(
                 }
                 val now = clock.now()
                 vault.update {
-                    welcome.keys.fold(it.copy(identity = identity, deviceToken = credentials.token, groupKeys = emptyList(), pendingSetup = null)) { acc, k ->
+                    welcome.keys.fold(it.copy(identity = identity, deviceToken = credentials.token, groupKeys = emptyList(), pendingSetup = null, hubUrl = payload.hub)) { acc, k ->
                         acc.withGroupKey(k.kv, k.key, now)
                     }
                 }
@@ -258,3 +259,6 @@ class Enrollment(
         const val PAIRING_TTL_MS = 5 * 60_000L
     }
 }
+
+/** A complete identity that also knows its Hub; one without the URL cannot sync and may be replaced. */
+private val VaultContents.isUsable: Boolean get() = isComplete && hubUrl != null

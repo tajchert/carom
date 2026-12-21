@@ -167,6 +167,7 @@ class FileSecretVault(
         val token: String? = null,
         val keys: List<StoredKey> = emptyList(),
         val pending: StoredPending? = null,
+        val hub: String? = null,
     )
 
     @Serializable
@@ -180,6 +181,7 @@ class FileSecretVault(
             token = c.deviceToken,
             keys = c.groupKeys.map { StoredKey(it.kv, it.key.toB64(), it.addedAt) },
             pending = c.pendingSetup?.let { StoredPending(it.hubUrl, it.identity.signSk.toB64(), it.identity.kxSk.toB64()) },
+            hub = c.hubUrl,
         ),
     )
 
@@ -192,6 +194,7 @@ class FileSecretVault(
             deviceToken = s.token,
             groupKeys = s.keys.map { StoredGroupKey(it.kv, B64.decode(it.k), it.addedAt) },
             pendingSetup = s.pending?.let { PendingSetup(it.hub, Identity(B64.decode(it.signSk), B64.decode(it.kxSk))) },
+            hubUrl = s.hub,
         )
     }
 

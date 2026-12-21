@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -43,6 +44,24 @@ class SessionRepositoryTest {
         assertEquals(3, vault.attempts)
         assertEquals(SessionState.Paired("https://hub.test", identity.deviceId, null, 1), first.await())
         assertEquals(4, vault.attempts)
+    }
+
+    @Test
+    fun `a Hub URL lost from preferences is restored from the vault`() = runTest {
+        val prefs = preferences()
+        val vault = InMemorySecretVault(paired.copy(hubUrl = "https://hub.test"))
+        val session = DefaultSessionRepository(vault, prefs).session.first()
+        assertEquals(SessionState.Paired("https://hub.test", identity.deviceId, null, 1), session)
+        assertEquals("https://hub.test", prefs.userPreferences.first().hubUrl)
+    }
+
+    @Test
+    fun `an older vault without the Hub URL gets it from preferences`() = runTest {
+        val prefs = preferences()
+        prefs.setEnrollment("https://hub.test", identity.deviceId)
+        val vault = InMemorySecretVault(paired)
+        assertTrue(DefaultSessionRepository(vault, prefs).session.first() is SessionState.Paired)
+        assertEquals("https://hub.test", vault.load().hubUrl)
     }
 
     private class FlakyVault(private val inner: SecretVault, private val failures: Int) : SecretVault by inner {

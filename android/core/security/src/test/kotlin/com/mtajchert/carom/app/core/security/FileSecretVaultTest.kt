@@ -64,6 +64,12 @@ class FileSecretVaultTest {
     }
 
     @Test
+    fun `the enrolled Hub URL survives a new instance`() = scope.runTest {
+        vault().update { it.copy(hubUrl = "https://hub.test") }
+        assertEquals("https://hub.test", vault().load().hubUrl)
+    }
+
+    @Test
     fun `a vault that cannot be decrypted is discarded so the app onboards again`() = scope.runTest {
         vault().update { it.copy(deviceToken = "t") }
         val restored = vault(SoftwareCipher()) // a different key, as after a restore

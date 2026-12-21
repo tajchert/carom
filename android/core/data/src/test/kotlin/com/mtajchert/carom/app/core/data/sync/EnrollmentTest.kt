@@ -5,6 +5,7 @@ import com.mtajchert.carom.app.core.hub.HubClient
 import com.mtajchert.carom.app.core.hub.HubClientFactory
 import com.mtajchert.carom.app.core.hub.HubSocket
 import com.mtajchert.carom.app.core.hub.HubTokenProvider
+import com.mtajchert.carom.app.core.protocol.Identity
 import com.mtajchert.carom.app.core.protocol.QrPayload
 import com.mtajchert.carom.app.core.protocol.QrUri
 import com.mtajchert.carom.app.core.security.SecretVault
@@ -48,6 +49,21 @@ class EnrollmentTest {
         assertTrue(contents.isComplete)
         assertNull(contents.pendingSetup)
         assertEquals(listOf(claimedBy), hub.activeDeviceIds)
+    }
+
+    @Test
+    fun `setup stores the Hub URL with the identity`() = runTest {
+        enrollment().setUpNewHub(setupCode(), "Phone")
+        assertEquals(hub.url, vault.load().hubUrl)
+    }
+
+    @Test
+    fun `a complete vault that lost its Hub URL is not reported as already paired`() = runTest {
+        val dead = Identity.generate()
+        vault.update { it.copy(identity = dead, deviceToken = "t").withGroupKey(1, ByteArray(32), 0) }
+        val result = enrollment().setUpNewHub(setupCode(), "Phone")
+        assertTrue(result.toString(), result is EnrollmentResult.Enrolled)
+        assertNotEquals(dead.deviceId, vault.load().identity!!.deviceId)
     }
 
     @Test
