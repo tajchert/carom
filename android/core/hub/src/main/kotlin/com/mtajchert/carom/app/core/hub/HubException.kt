@@ -63,7 +63,9 @@ sealed class HubException(message: String, cause: Throwable? = null) : IOExcepti
             get() = (body?.get("hub_time") as? JsonPrimitive)?.longOrNull
 
         val isRetryable: Boolean
-            get() = status >= 500 || (code == HubErrorCode.RATE_LIMITED && full.isEmpty() && !isQuotaExceeded)
+            get() = status >= 500 ||
+                (status == 401 && code != HubErrorCode.UNAUTHORIZED) ||
+                (code == HubErrorCode.RATE_LIMITED && full.isEmpty() && !isQuotaExceeded)
     }
 
     class MalformedResponse(detail: String, cause: Throwable? = null) : HubException("malformed hub response: $detail", cause)

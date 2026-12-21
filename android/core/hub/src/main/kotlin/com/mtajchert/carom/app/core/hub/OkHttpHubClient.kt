@@ -245,10 +245,13 @@ class OkHttpHubClient(
         )
     }
 
-    /** Fallback when a proxy (not the Hub) answered without the SPEC §6 error body. */
+    /**
+     * Fallback when a proxy (not the Hub) answered without the SPEC §6 error body. A bare 401
+     * (captive portal, Cloudflare Access) stays [HubErrorCode.UNKNOWN]: only the Hub's
+     * `unauthorized` code means this device was refused.
+     */
     private fun statusCode(status: Int): HubErrorCode = when (status) {
         400 -> HubErrorCode.BAD_REQUEST
-        401 -> HubErrorCode.UNAUTHORIZED
         403 -> HubErrorCode.FORBIDDEN
         404 -> HubErrorCode.NOT_FOUND
         409 -> HubErrorCode.CONFLICT

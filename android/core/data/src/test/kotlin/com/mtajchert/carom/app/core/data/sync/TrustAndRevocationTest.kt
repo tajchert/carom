@@ -347,6 +347,18 @@ class TrustAndRevocationTest {
     }
 
     @Test
+    fun `a 401 without the unauthorized code does not latch`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        h.join(phone, "Mac")
+        h.hub.failures["GET /v1/messages"] = HubException.Http(401, HubErrorCode.UNKNOWN, null, null)
+        assertEquals(FetchResult.Failed(retryable = true), phone.sync.fetchMessages())
+        assertFalse(phone.state.rejected)
+        assertEquals(ConnectionStatus.OFFLINE, phone.sync.status.value)
+        assertTrue(phone.sync.fetchMessages() is FetchResult.Fetched)
+    }
+
+    @Test
     fun `leaving a hub that already refused us wipes locally`() = runTest {
         val h = SyncHarness(this)
         val phone = h.setUp()

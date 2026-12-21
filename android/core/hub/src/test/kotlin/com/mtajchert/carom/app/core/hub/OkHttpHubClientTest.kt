@@ -213,6 +213,27 @@ class OkHttpHubClientTest {
     }
 
     @Test
+    fun `only a 401 with the unauthorized code is a refusal`() = runTest {
+        server.enqueue(json(401, """{"error":{"code":"unauthorized","message":"revoked"}}"""))
+        try {
+            client.devices()
+            fail()
+        } catch (e: HubException.Http) {
+            assertEquals(HubErrorCode.UNAUTHORIZED, e.code)
+            assertFalse(e.isRetryable)
+        }
+        // A proxy, captive portal or Cloudflare Access answering 401 without the SPEC body.
+        server.enqueue(MockResponse.Builder().code(401).body("<html>sign in</html>").build())
+        try {
+            client.devices()
+            fail()
+        } catch (e: HubException.Http) {
+            assertEquals(HubErrorCode.UNKNOWN, e.code)
+            assertTrue(e.isRetryable)
+        }
+    }
+
+    @Test
     fun `network failures are typed`() = runTest {
         server.close()
         try {
