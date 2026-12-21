@@ -80,6 +80,13 @@ class FileSecretVaultTest {
     }
 
     @Test
+    fun `a Keystore slow for several seconds after boot is waited for`() = scope.runTest {
+        vault().update { it.copy(deviceToken = "t") }
+        val slow = FlakyCipher(cipher, failures = 6) { GeneralSecurityException("keystore starting") }
+        assertEquals("t", vault(slow).load().deviceToken)
+    }
+
+    @Test
     fun `a persistent transient failure surfaces the error and never deletes the vault`() = scope.runTest {
         vault().update { it.copy(deviceToken = "t") }
         val broken = vault(FlakyCipher(cipher, failures = Int.MAX_VALUE) { java.io.IOException("read failed") })

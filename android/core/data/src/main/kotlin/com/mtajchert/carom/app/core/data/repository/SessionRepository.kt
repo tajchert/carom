@@ -10,6 +10,8 @@ import com.mtajchert.carom.app.core.model.RecentItem
 import com.mtajchert.carom.app.core.model.RecentItemKind
 import com.mtajchert.carom.app.core.model.SessionState
 import com.mtajchert.carom.app.core.security.SecretVault
+import com.mtajchert.carom.app.core.security.VaultUnavailableException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
@@ -28,7 +30,7 @@ class DefaultSessionRepository @Inject constructor(
     private val preferences: UserPreferencesDataSource,
 ) : SessionRepository {
     override val session: Flow<SessionState> = combine(
-        vault.contents.filterNotNull().onStart { vault.load() },
+        vault.contents.filterNotNull().onStart { vault.loadWhenReadable() },
         preferences.userPreferences,
     ) { contents, prefs ->
         val identity = contents.identity
@@ -42,6 +44,26 @@ class DefaultSessionRepository @Inject constructor(
     }
 }
 
+/**
+ * Loads the vault, retrying with capped backoff while the Keystore cannot read it. Nothing new is
+ * emitted meanwhile, so the app stays on its loading state instead of crashing or showing "not paired".
+ */
+internal suspend fun SecretVault.loadWhenReadable() {
+    var backoff = VAULT_RETRY_START_MS
+    while (true) {
+        try {
+            load()
+            return
+        } catch (_: VaultUnavailableException) {
+            delay(backoff)
+            backoff = (backoff * 2).coerceAtMost(VAULT_RETRY_MAX_MS)
+        }
+    }
+}
+
+private const val VAULT_RETRY_START_MS = 1_000L
+private const val VAULT_RETRY_MAX_MS = 30_000L
+
 /** The device list (docs/CLIENTS.md "Device settings screen"), from the directory cache. */
 interface DeviceRepository {
     val devices: Flow<List<DeviceSummary>>
@@ -53,7 +75,7 @@ class DefaultDeviceRepository @Inject constructor(
 ) : DeviceRepository {
     override val devices: Flow<List<DeviceSummary>> = combine(
         directory.observe(),
-        vault.contents.onStart { vault.load() },
+        vault.contents.onStart { vault.loadWhenReadable() },
     ) { entries, contents ->
         val selfId = contents?.identity?.deviceId
         entries.map { e ->

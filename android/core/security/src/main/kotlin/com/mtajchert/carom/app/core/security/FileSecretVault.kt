@@ -85,8 +85,8 @@ class FileSecretVault(
         state.value?.let { return it }
         var alwaysMissing = true
         var last: Exception? = null
-        for (attempt in 0 until READ_ATTEMPTS) {
-            if (attempt > 0) delay(RETRY_DELAY_MS * attempt)
+        for (attempt in 0..RETRY_DELAYS_MS.size) {
+            if (attempt > 0) delay(RETRY_DELAYS_MS[attempt - 1])
             try {
                 val loaded = withContext(ioDispatcher) { read() }
                 state.value = loaded
@@ -198,8 +198,8 @@ class FileSecretVault(
     private companion object {
         const val TMP_SUFFIX = ".tmp"
         const val UNREADABLE_SUFFIX = ".unreadable"
-        const val READ_ATTEMPTS = 3
-        const val RETRY_DELAY_MS = 200L
+        /** About 8 s in all, for a Keystore that is slow right after boot. */
+        val RETRY_DELAYS_MS = longArrayOf(250, 500, 1_000, 2_000, 2_000, 2_000)
         val AAD = "carom/android/vault/v1".encodeToByteArray()
         val JSON = Json { ignoreUnknownKeys = true }
     }

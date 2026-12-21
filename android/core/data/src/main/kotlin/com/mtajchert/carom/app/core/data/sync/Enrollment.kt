@@ -18,6 +18,7 @@ import com.mtajchert.carom.app.core.protocol.WelcomeKey
 import com.mtajchert.carom.app.core.protocol.code
 import com.mtajchert.carom.app.core.security.PendingSetup
 import com.mtajchert.carom.app.core.security.SecretVault
+import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
 
@@ -98,7 +99,11 @@ class Enrollment(
      * The identity is stored as pending before the request, so a cancelled setup or a lost response
      * can be repeated for the same Hub with the same keys (the Hub accepts a repeat from its only device).
      */
-    suspend fun setUpNewHub(payload: QrPayload.Setup, deviceName: String): EnrollmentResult {
+    suspend fun setUpNewHub(payload: QrPayload.Setup, deviceName: String): EnrollmentResult = vaultReadable {
+        setUp(payload, deviceName)
+    }
+
+    private suspend fun setUp(payload: QrPayload.Setup, deviceName: String): EnrollmentResult {
         val current = vault.load()
         if (current.isComplete) return EnrollmentResult.Failed(EnrollmentError.ALREADY_PAIRED)
         val identity = current.pendingSetup?.takeIf { it.hubUrl == payload.hub }?.identity
@@ -124,7 +129,10 @@ class Enrollment(
      * Joining device B: accept, then poll the welcome every 2 s for up to 5 minutes.
      * [onAccepted] receives the fingerprint to show while waiting for approval.
      */
-    suspend fun join(payload: QrPayload.Pair, deviceName: String, onAccepted: (fingerprint: String) -> Unit = {}): EnrollmentResult {
+    suspend fun join(payload: QrPayload.Pair, deviceName: String, onAccepted: (fingerprint: String) -> Unit = {}): EnrollmentResult =
+        vaultReadable { joinGroup(payload, deviceName, onAccepted) }
+
+    private suspend fun joinGroup(payload: QrPayload.Pair, deviceName: String, onAccepted: (fingerprint: String) -> Unit): EnrollmentResult {
         if (vault.load().isComplete) return EnrollmentResult.Failed(EnrollmentError.ALREADY_PAIRED)
         val identity = Identity.generate(rng)
         val anonymous = hubFactory.client(payload.hub) { null }
@@ -201,7 +209,9 @@ class Enrollment(
         }
 
     /** Inviter step 4: send every group key we hold in the welcome box, then refresh the directory. */
-    suspend fun approve(invite: Invite, candidate: VerifiedCandidate): EnrollmentResult {
+    suspend fun approve(invite: Invite, candidate: VerifiedCandidate): EnrollmentResult = vaultReadable { approveCandidate(invite, candidate) }
+
+    private suspend fun approveCandidate(invite: Invite, candidate: VerifiedCandidate): EnrollmentResult {
         val client = hubProvider.client() ?: return EnrollmentResult.Failed(EnrollmentError.HUB_ERROR)
         val contents = vault.load()
         val identity = contents.identity ?: return EnrollmentResult.Failed(EnrollmentError.HUB_ERROR)
@@ -224,6 +234,13 @@ class Enrollment(
         } catch (_: HubException) {
             // The offer expires on its own after 5 minutes.
         }
+    }
+
+    /** A vault the Keystore cannot read right now is reported like an unreachable Hub: try again. */
+    private inline fun vaultReadable(block: () -> EnrollmentResult): EnrollmentResult = try {
+        block()
+    } catch (_: VaultUnavailableException) {
+        EnrollmentResult.Failed(EnrollmentError.UNREACHABLE)
     }
 
     private fun errorOf(e: HubException, setup: Boolean): EnrollmentError = when (e) {

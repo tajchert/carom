@@ -7,6 +7,9 @@ import com.mtajchert.carom.app.core.hub.HubSocket
 import com.mtajchert.carom.app.core.hub.HubTokenProvider
 import com.mtajchert.carom.app.core.protocol.QrPayload
 import com.mtajchert.carom.app.core.protocol.QrUri
+import com.mtajchert.carom.app.core.security.SecretVault
+import com.mtajchert.carom.app.core.security.VaultContents
+import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import com.mtajchert.carom.app.core.testing.hub.FakeHub
 import com.mtajchert.carom.app.core.testing.security.InMemorySecretVault
 import com.mtajchert.carom.app.core.testing.sync.FakeCaromSync
@@ -17,6 +20,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class EnrollmentTest {
     private val clock = TestClock()
@@ -44,6 +48,16 @@ class EnrollmentTest {
         assertTrue(contents.isComplete)
         assertNull(contents.pendingSetup)
         assertEquals(listOf(claimedBy), hub.activeDeviceIds)
+    }
+
+    @Test
+    fun `an unreadable vault fails enrolment as try again instead of throwing`() = runTest {
+        val unreadable = object : SecretVault by vault {
+            override suspend fun load(): VaultContents = throw VaultUnavailableException(IOException("keystore busy"))
+        }
+        val enrollment = Enrollment(unreadable, repeatableHub, { null }, state, FakeCaromSync(), clock)
+        assertEquals(EnrollmentResult.Failed(EnrollmentError.UNREACHABLE), enrollment.setUpNewHub(setupCode(), "Phone"))
+        assertEquals(emptyList<String>(), hub.activeDeviceIds)
     }
 
     @Test
