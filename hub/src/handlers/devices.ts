@@ -16,6 +16,7 @@ import {
 import { deleteBlobsOf } from "../store/blobs";
 import { dropRecipient } from "../store/messages";
 import { deletePairingsOf } from "../store/pairings";
+import { SETUP_FINGERPRINT_KEY, getMeta } from "../store/meta";
 import { expectKeys, expectObject, readJson } from "../validate";
 
 export const list: Handler = ({ hub }) => {
@@ -49,9 +50,9 @@ export const revoke: Handler = async (call) => {
   if (!device) throw new HttpError("not_found", "no such device");
 
   // Without an active device nobody can pair or rekey, so the Hub erases itself and is unclaimed
-  // again: a new setup with the deployed setup token works (SPEC §5.4).
+  // again. Its setup token stays spent, so only a new one can claim it (SPEC §5.4).
   if (device.status === "active" && activeDeviceIds(hub.sql).size === 1) {
-    await hub.wipe();
+    await hub.wipe(getMeta(hub.sql, SETUP_FINGERPRINT_KEY) ?? undefined);
     return ok();
   }
   deleteDevice(hub.sql, id);

@@ -10,7 +10,8 @@ export interface HubRuntime {
   /** Makes sure the single alarm fires no later than the earliest pending expiry. */
   scheduleAlarm(): Promise<void>;
   /** Erases all state except the schema (a changed SETUP_TOKEN, hub.ts). */
-  wipe(): Promise<void>;
+  /** Erases the Hub; `spent` is a setup-token fingerprint to keep refusing afterwards. */
+  wipe(spent?: string): Promise<void>;
 }
 
 export interface Call {

@@ -16,7 +16,7 @@ import { closeRevoked, deviceOf } from "./sockets";
 import { earliestBlobExpiry, purgeExpiredBlobs } from "./store/blobs";
 import { getDevice, touchLastSeen, type DeviceRow } from "./store/devices";
 import { earliestMessageExpiry, purgeExpired } from "./store/messages";
-import { SETUP_FINGERPRINT_KEY, SETUP_SEALED_KEY, deleteMetaExceptSchema, getMeta, isClaimed, setMeta } from "./store/meta";
+import { SETUP_FINGERPRINT_KEY, SETUP_SEALED_KEY, SPENT_SETUP_KEY, deleteMetaExceptSchema, getMeta, isClaimed, setMeta } from "./store/meta";
 import { earliestPairingExpiry, expirePairings } from "./store/pairings";
 import { setupFingerprint } from "./token";
 import { isObject } from "./validate";
@@ -37,11 +37,12 @@ async function scheduleAlarm(storage: DurableObjectStorage): Promise<void> {
   if (current === null || next < current) await storage.setAlarm(next);
 }
 
-async function wipe(ctx: DurableObjectState): Promise<void> {
+async function wipe(ctx: DurableObjectState, spent?: string): Promise<void> {
   for (const ws of ctx.getWebSockets()) closeRevoked(ws);
   ctx.storage.transactionSync(() => {
     for (const table of DATA_TABLES) ctx.storage.sql.exec(`DELETE FROM ${table}`);
     deleteMetaExceptSchema(ctx.storage.sql);
+    if (spent !== undefined) setMeta(ctx.storage.sql, SPENT_SETUP_KEY, spent);
   });
   await ctx.storage.deleteAlarm();
 }
@@ -60,7 +61,7 @@ export class Hub extends DurableObject<Env> {
       ctx,
       env,
       scheduleAlarm: () => scheduleAlarm(ctx.storage),
-      wipe: () => this.wipe(),
+      wipe: (spent) => this.wipe(spent),
     };
     // Answered by the runtime without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -87,9 +88,9 @@ export class Hub extends DurableObject<Env> {
     else if (stored !== this.fingerprint.value) await this.wipe();
   }
 
-  private async wipe(): Promise<void> {
+  private async wipe(spent?: string): Promise<void> {
     this.sealed = false;
-    await wipe(this.ctx);
+    await wipe(this.ctx, spent);
   }
 
   override async fetch(request: Request): Promise<Response> {

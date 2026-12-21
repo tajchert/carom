@@ -441,8 +441,10 @@ messages.
 
 When the revoked device is the Hub's last active device, the Hub instead erases itself exactly as
 for a changed `SETUP_TOKEN` (§6): all data, `claimed` and the fingerprint go, and every WebSocket
-is closed with `revoked`. The Hub is unclaimed again, so `POST /v1/setup` with the deployed setup
-token works. The revoke still answers `{}`.
+is closed with `revoked`. The Hub is unclaimed again but keeps the fingerprint of its setup token as
+spent: `POST /v1/setup` with that token answers `409 conflict` with `"reason":"setup_token_spent"`,
+and the owner runs `carom-hub reset`, which deploys a new setup token that works. The revoke still
+answers `{}`.
 
 Every other device shows a visible notice of the form "<revoker> removed <device>". The
 revoker is the `by` of the keyring version that dropped the device. A device that disappears
@@ -598,7 +600,8 @@ and `kx_pub`, and no request has yet been authenticated with a device token. The
 token replaces the old one, which stops working. Any other setup on a claimed Hub answers
 `409 conflict`, including a repeat once a second device exists, a pairing candidate is pending,
 or the device has made one authenticated request (so a late duplicate of the setup call cannot
-replace a token already in use). So a first device persists its keys and the setup token before calling setup, retries
+replace a token already in use). A setup token spent by the last device leaving (§5.4) answers
+`409 conflict` with `"reason":"setup_token_spent"`, even on an unclaimed Hub. So a first device persists its keys and the setup token before calling setup, retries
 with them after a network error, and deletes the setup token once it has its token.
 
 There is no reset route. Resetting the Hub means changing the `SETUP_TOKEN` secret (the

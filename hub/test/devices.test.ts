@@ -9,6 +9,7 @@ import {
   pairDevice,
   send,
   setupFirstDevice,
+  setupTokenBody,
   TestDevice,
   wipeHub,
   type Json,
@@ -91,7 +92,7 @@ describe("DELETE /v1/devices/:id", () => {
     socketC.ws.close();
   });
 
-  it("erases the Hub when the last active device leaves, so setup works again", async () => {
+  it("erases the Hub when the last active device leaves, and spends its setup token", async () => {
     const a = await setupFirstDevice();
     const candidate = new TestDevice();
     const { pair_id } = await call("POST", "/v1/pair/offer", { token: a.token, body: {} });
@@ -102,8 +103,16 @@ describe("DELETE /v1/devices/:id", () => {
     expect((await socket.closed).code).toBe(4001);
     expect((await call("GET", "/v1/info")).setup_done).toBe(false);
     for (const table of ["devices", "messages", "pairings", "keyring", "blobs"]) expect(await hubSql(`SELECT * FROM ${table}`)).toEqual([]);
-    expect(await hubSql("SELECT key FROM meta")).toEqual([{ key: "schema_version" }]);
+    expect(await hubSql("SELECT key FROM meta ORDER BY key")).toEqual([{ key: "schema_version" }, { key: "spent_setup_fingerprint" }]);
+    // The old setup token (an old QR code) cannot claim the Hub again; only a new token can.
+    const res = await api("POST", "/v1/setup", { body: { ...setupTokenBody(), ...new TestDevice().keys } });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: { code: "conflict", message: expect.stringContaining("carom-hub reset") }, reason: "setup_token_spent" });
+    expect((await call("GET", "/v1/info")).setup_done).toBe(false);
+    // A spent marker for another token never blocks this one, and a new claim clears it.
+    await hubSql("UPDATE meta SET value = 'another-token-fingerprint' WHERE key = 'spent_setup_fingerprint'");
     await setupFirstDevice();
+    expect(await hubSql("SELECT key FROM meta WHERE key = 'spent_setup_fingerprint'")).toEqual([]);
   });
 
   it("allows self and 404s unknown ids", async () => {

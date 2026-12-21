@@ -105,8 +105,9 @@ fingerprint of the token it was set up under and, on the first request after the
 erases all its data and becomes unclaimed (every device token is invalid anyway). `carom-hub reset`
 does this by deploying a new token. Rolling back to a Worker version with an older secret also
 erases the Hub. When the last active device revokes itself (or is revoked), the Hub erases itself
-the same way and becomes unclaimed, so a new setup with the deployed `SETUP_TOKEN` works; the CLI
-deletes its copy of that token once the Hub is claimed, so `carom-hub reset` issues a new one. Every response carries a `Date` header, and `POST /v1/messages` refuses a `msg_id`
+the same way and becomes unclaimed, but remembers the fingerprint of the deployed `SETUP_TOKEN` as
+spent: setup with it answers `409` with `reason: "setup_token_spent"`, so an old setup QR code
+cannot claim the Hub. Run `carom-hub reset` to deploy a new token and print a new QR code. Every response carries a `Date` header, and `POST /v1/messages` refuses a `msg_id`
 whose timestamp is outside the clock window (SPEC §6 rule 8).
 
 ## Smoke test

@@ -6,7 +6,7 @@ import { jurisdictionOf, setupTokenOf } from "../config";
 import { HttpError } from "../errors";
 import { deviceIdFor } from "../ids";
 import { insertDevice, setTokenHash, type DeviceRow } from "../store/devices";
-import { SETUP_FINGERPRINT_KEY, SETUP_SEALED_KEY, getMeta, isClaimed, setMeta } from "../store/meta";
+import { SETUP_FINGERPRINT_KEY, SETUP_SEALED_KEY, SPENT_SETUP_KEY, deleteMeta, getMeta, isClaimed, setMeta } from "../store/meta";
 import { b64decode, b64encode } from "../encoding";
 import { mintToken, setupFingerprint, setupTokenMatches, tokenHash } from "../token";
 import { expectB64, expectKeys, expectObject, expectString, readJson } from "../validate";
@@ -48,12 +48,17 @@ export const setup: Handler = async ({ hub, request, now }) => {
   await checkSetupToken(hub.env, body.setup_token);
   const signPub = b64encode(expectB64(body.sign_pub, "sign_pub", 32));
   const kxPub = b64encode(expectB64(body.kx_pub, "kx_pub", 32));
+  const fingerprint = await setupFingerprint(setupTokenOf(hub.env));
+  if (getMeta(hub.sql, SPENT_SETUP_KEY) === fingerprint) {
+    throw new HttpError("conflict", "this setup token was used up when the Hub's last device left; run `carom-hub reset` for a new one", {
+      reason: "setup_token_spent",
+    });
+  }
   if (isClaimed(hub.sql) && !repeatOf(hub.sql, signPub, kxPub)) throw new HttpError("conflict", "setup was already done");
 
   const deviceId = await deviceIdFor(b64decode(signPub)!);
   const token = await mintToken(setupTokenOf(hub.env), deviceId);
   const hash = await tokenHash(token);
-  const fingerprint = await setupFingerprint(setupTokenOf(hub.env));
   // Re-check after the awaits above: a concurrent setup or pairing may have changed the Hub.
   if (isClaimed(hub.sql)) {
     if (!repeatOf(hub.sql, signPub, kxPub)) throw new HttpError("conflict", "setup was already done");
@@ -63,5 +68,6 @@ export const setup: Handler = async ({ hub, request, now }) => {
   insertDevice(hub.sql, { id: deviceId, status: "active", signPub, kxPub, tokenHash: hash, now });
   setMeta(hub.sql, "claimed", "1");
   setMeta(hub.sql, SETUP_FINGERPRINT_KEY, fingerprint);
+  deleteMeta(hub.sql, SPENT_SETUP_KEY);
   return ok({ device_id: deviceId, token });
 };
