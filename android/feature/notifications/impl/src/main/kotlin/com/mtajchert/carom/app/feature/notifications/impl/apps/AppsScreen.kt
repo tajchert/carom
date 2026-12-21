@@ -44,13 +44,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
-import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -516,8 +515,9 @@ private fun SelectionMark(selected: Boolean) {
 @Composable
 private fun AppAvatar(app: NotificationAppSetting) {
     val context = LocalContext.current
-    val icon = remember(app.packageName) {
-        runCatching { context.packageManager.getApplicationIcon(app.packageName).toBitmap().asImageBitmap() }.getOrNull()
+    val sizePx = with(LocalDensity.current) { 40.dp.roundToPx() }
+    val icon by produceState(AppIcons.cached(app.packageName, sizePx), app.packageName, sizePx) {
+        if (value == null) value = AppIcons.load(context.packageManager, app.packageName, sizePx)
     }
     Box(
         modifier = Modifier
@@ -526,8 +526,9 @@ private fun AppAvatar(app: NotificationAppSetting) {
             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
         contentAlignment = Alignment.Center,
     ) {
-        if (icon != null) {
-            Image(icon, contentDescription = null, modifier = Modifier.fillMaxSize())
+        val loaded = icon
+        if (loaded != null) {
+            Image(loaded, contentDescription = null, modifier = Modifier.fillMaxSize())
         } else {
             Text(
                 app.label.firstOrNull { it.isLetterOrDigit() }?.uppercase().orEmpty(),
