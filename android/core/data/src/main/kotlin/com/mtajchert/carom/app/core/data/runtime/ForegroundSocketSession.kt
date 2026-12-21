@@ -1,6 +1,7 @@
 package com.mtajchert.carom.app.core.data.runtime
 
 import com.mtajchert.carom.app.core.data.sync.CaromSync
+import com.mtajchert.carom.app.core.data.sync.SyncLog
 import com.mtajchert.carom.app.core.hub.Backoff
 import com.mtajchert.carom.app.core.hub.HubErrorCode
 import com.mtajchert.carom.app.core.hub.HubException
@@ -8,6 +9,7 @@ import com.mtajchert.carom.app.core.hub.HubMessage
 import com.mtajchert.carom.app.core.hub.HubSocket
 import com.mtajchert.carom.app.core.hub.HubSocketEvent
 import com.mtajchert.carom.app.core.model.ConnectionStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -68,18 +70,26 @@ class ForegroundSocketSession(
     private val connect: suspend () -> HubSocket?,
     private val backoff: Backoff = Backoff(),
     private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val log: SyncLog = SyncLog.NONE,
 ) {
     private enum class Next { RECONNECT, STOP }
 
     suspend fun run() {
         try {
             while (currentCoroutineContext().isActive) {
-                val socket = connect() ?: return
                 val next = try {
-                    pump(socket)
-                } finally {
-                    state.setConnected(false)
-                    socket.close()
+                    val socket = connect() ?: return
+                    try {
+                        pump(socket)
+                    } finally {
+                        state.setConnected(false)
+                        socket.close()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log.log("socket_failed", e.javaClass.simpleName)
+                    Next.RECONNECT
                 }
                 if (next == Next.STOP) return
                 sleep(backoff.next())

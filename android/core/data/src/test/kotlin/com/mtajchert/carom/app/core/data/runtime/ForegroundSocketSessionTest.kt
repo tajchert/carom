@@ -27,11 +27,15 @@ class ForegroundSocketSessionTest {
     private val sockets = mutableListOf<FakeHubSocket>()
     private val sleeps = mutableListOf<Long>()
     private var paired = true
+    private var connectFailure: Exception? = null
 
     private fun session() = ForegroundSocketSession(
         sync = sync,
         state = state,
-        connect = { if (paired) FakeHubSocket().also { sockets += it } else null },
+        connect = {
+            connectFailure?.let { connectFailure = null; throw it }
+            if (paired) FakeHubSocket().also { sockets += it } else null
+        },
         backoff = Backoff(random = { 0.0 }),
         sleep = { sleeps += it },
     )
@@ -123,5 +127,19 @@ class ForegroundSocketSessionTest {
         state.setConnected(true)
         piggyback.onSent()
         assertEquals(1, scheduler.fetches)
+    }
+
+    @Test
+    fun `an unexpected error does not end the session and it reconnects after a backoff`() = runTest {
+        connectFailure = IllegalStateException("vault unreadable")
+        val job = start()
+
+        assertTrue(job.isActive)
+        assertEquals(listOf(500L), sleeps)
+        val socket = sockets.single()
+        socket.send(HubSocketEvent.Open)
+        runCurrent()
+        assertTrue(state.connected.value)
+        job.cancel()
     }
 }

@@ -97,7 +97,17 @@ class ActionWindow(
     fun start() {
         if (!started.compareAndSet(false, true)) return
         scope.launch { settings.collect { events.send(Event.Configured(it)) } }
-        scope.launch { for (event in events) handle(event) }
+        scope.launch {
+            for (event in events) {
+                try {
+                    handle(event)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log.log("action_window_event_failed", e.javaClass.simpleName)
+                }
+            }
+        }
     }
 
     override fun onForwarded(online: Set<String>) {

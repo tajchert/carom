@@ -22,13 +22,17 @@ class ActionWindowTest {
     private val gates = mutableListOf<CompletableDeferred<Unit>>()
     private val backoffCaps = mutableListOf<Long>()
     private var cancelled = 0
+    private var directoryFailure: Exception? = null
 
     private val opened get() = gates.size
 
     private fun TestScope.window(): ActionWindow = ActionWindow(
         scope = backgroundScope,
         settings = settings,
-        hasDesktopOnline = { online -> online.any { it in desktops } },
+        hasDesktopOnline = { online ->
+            directoryFailure?.let { directoryFailure = null; throw it }
+            online.any { it in desktops }
+        },
         runSession = { maxBackoffMs ->
             val gate = CompletableDeferred<Unit>().also { gates += it }
             backoffCaps += maxBackoffMs
@@ -286,5 +290,18 @@ class ActionWindowTest {
         pass(60 * minute)
         assertEquals(1, opened)
         assertFalse(window.isOpen.value)
+    }
+
+    @Test
+    fun `an event that throws does not stop the window`() = runTest {
+        val window = window()
+        directoryFailure = IllegalStateException("database closed")
+        window.onForwarded(setOf("mac"))
+        runCurrent()
+        assertFalse(window.isOpen.value)
+
+        window.onForwarded(setOf("mac"))
+        runCurrent()
+        assertTrue(window.isOpen.value)
     }
 }

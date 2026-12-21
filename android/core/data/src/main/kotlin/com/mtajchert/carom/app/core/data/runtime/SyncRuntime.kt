@@ -8,6 +8,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.mtajchert.carom.app.core.data.sync.CaromSync
 import com.mtajchert.carom.app.core.data.sync.HubProvider
 import com.mtajchert.carom.app.core.data.sync.SentListener
+import com.mtajchert.carom.app.core.data.sync.SyncLog
 import com.mtajchert.carom.app.core.data.sync.WipeHook
 import com.mtajchert.carom.app.core.data.work.SyncWorkScheduler
 import com.mtajchert.carom.app.core.hub.HubClient
@@ -15,6 +16,8 @@ import com.mtajchert.carom.app.core.hub.HubClientFactory
 import com.mtajchert.carom.app.core.hub.HubSocket
 import com.mtajchert.carom.app.core.security.SecretVault
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,16 +67,24 @@ class ForegroundSync @Inject constructor(
     private val sync: CaromSync,
     private val state: LiveConnectionState,
     private val opener: HubSocketOpener,
+    private val log: SyncLog,
 ) : DefaultLifecycleObserver {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + loggingHandler(log, "foreground_failed"))
     private var job: Job? = null
 
     override fun onStart(owner: LifecycleOwner) {
         if (job?.isActive == true) return
         job = scope.launch {
-            sync.flushOutbox()
-            sync.refreshDirectory()
-            ForegroundSocketSession(sync, state, connect = opener::open).run()
+            // The socket session below retries on its own; a failed catch-up must not stop it.
+            try {
+                sync.flushOutbox()
+                sync.refreshDirectory()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.log("foreground_catch_up_failed", e.javaClass.simpleName)
+            }
+            ForegroundSocketSession(sync, state, connect = opener::open, log = log).run()
         }
     }
 
@@ -81,6 +92,11 @@ class ForegroundSync @Inject constructor(
         job?.cancel()
         job = null
     }
+}
+
+/** Logs an uncaught exception by class name only, instead of crashing the process. */
+internal fun loggingHandler(log: SyncLog, event: String) = CoroutineExceptionHandler { _, e ->
+    log.log(event, e.javaClass.simpleName)
 }
 
 /** Piggyback fetch after a successful send, unless the live socket already delivers replies. */

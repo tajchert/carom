@@ -25,6 +25,7 @@ import com.mtajchert.carom.app.core.data.runtime.NotificationAccess
 import com.mtajchert.carom.app.core.data.runtime.PiggybackFetch
 import com.mtajchert.carom.app.core.data.runtime.StartActionWindow
 import com.mtajchert.carom.app.core.data.runtime.SyncStartHook
+import com.mtajchert.carom.app.core.data.runtime.loggingHandler
 import com.mtajchert.carom.app.core.data.sync.AndroidDeviceProfileProvider
 import com.mtajchert.carom.app.core.data.sync.CaromSync
 import com.mtajchert.carom.app.core.data.sync.DataStoreSyncStateStore
@@ -225,7 +226,7 @@ abstract class DataModule {
                 ActionWindowSettings(prefs.actionsFromMac, prefs.actionWindowMinutes, paired = s is SessionState.Paired)
             }.distinctUntilChanged()
             return ActionWindow(
-                scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + loggingHandler(log, "action_window_uncaught")),
                 settings = settings,
                 hasDesktopOnline = { online ->
                     directory.all().any { it.id in online && it.record?.kind == DeviceKind.DESKTOP }
@@ -236,6 +237,7 @@ abstract class DataModule {
                         state = LiveConnectionState(),
                         connect = opener::open,
                         backoff = Backoff(maxMs = maxBackoffMs),
+                        log = log,
                     ).run()
                 },
                 log = log,
