@@ -7,6 +7,7 @@ import com.mtajchert.carom.app.core.data.sync.EnrollmentResult
 import com.mtajchert.carom.app.core.data.sync.HubProvider
 import com.mtajchert.carom.app.core.hub.HubClient
 import com.mtajchert.carom.app.core.hub.PairStatus
+import com.mtajchert.carom.app.core.protocol.Box
 import com.mtajchert.carom.app.core.protocol.DeviceIds
 import com.mtajchert.carom.app.core.protocol.Identity
 import com.mtajchert.carom.app.core.protocol.Pairing
@@ -121,6 +122,46 @@ class PairingViewModelTest {
         vm.approve()
         runCurrent()
         assertEquals(PairingUiState.Added(confirm.fingerprint), vm.uiState.value)
+        advanceTimeBy(Enrollment.WELCOME_POLL_MS + 1)
+        assertTrue(joining.await() is EnrollmentResult.Enrolled)
+    }
+
+    @Test
+    fun `approving again after a lost response finds the device added`() = runTest(dispatcher) {
+        setUpInviter()
+        var dropNextWelcomeResponse = false
+        val lossy = HubProvider {
+            inviter.hubProvider.client()?.let { inner ->
+                object : HubClient by inner {
+                    override suspend fun pairWelcome(pairId: String, box: Box) {
+                        inner.pairWelcome(pairId, box)
+                        if (dropNextWelcomeResponse) {
+                            dropNextWelcomeResponse = false
+                            throw FakeHub.networkFailure()
+                        }
+                    }
+                }
+            }
+        }
+        val sync = FakeCaromSync()
+        val enrollment = Enrollment(inviter.vault, hub.factory, lossy, inviter.state, sync, clock)
+        val vm = PairingViewModel(enrollment, null, clock, PairingViewModel.POLL_INTERVAL_MS)
+        runCurrent()
+        backgroundScope.launch { vm.watch() }
+        val joining = join(vm.code.uri)
+        runCurrent()
+        advanceTimeBy(2_001)
+        val confirm = vm.uiState.value as PairingUiState.Confirm
+
+        dropNextWelcomeResponse = true
+        vm.approve()
+        runCurrent()
+        assertEquals(confirm.copy(approving = false), vm.uiState.value)
+
+        vm.approve()
+        runCurrent()
+        assertEquals(PairingUiState.Added(confirm.fingerprint), vm.uiState.value)
+        assertEquals(1, sync.directoryRefreshes)
         advanceTimeBy(Enrollment.WELCOME_POLL_MS + 1)
         assertTrue(joining.await() is EnrollmentResult.Enrolled)
     }

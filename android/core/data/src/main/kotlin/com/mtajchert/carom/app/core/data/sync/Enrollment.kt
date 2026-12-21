@@ -1,5 +1,6 @@
 package com.mtajchert.carom.app.core.data.sync
 
+import com.mtajchert.carom.app.core.hub.HubClient
 import com.mtajchert.carom.app.core.hub.HubClientFactory
 import com.mtajchert.carom.app.core.hub.HubException
 import com.mtajchert.carom.app.core.protocol.B64
@@ -220,14 +221,23 @@ class Enrollment(
         val identity = contents.identity ?: return EnrollmentResult.Failed(EnrollmentError.HUB_ERROR)
         val welcome = Welcome(contents.groupKeys.sortedBy { it.kv }.map { WelcomeKey(it.kv, it.key) }, identity.deviceId)
         val box = Pairing.sealWelcome(invite.pairId, candidate.deviceId, candidate.kxPub, invite.pairSecret, welcome, rng = rng)
-        return try {
+        try {
             client.pairWelcome(invite.pairId, box)
-            invite.pairSecret.fill(0) // wiped on use (SPEC §8 step 3)
-            sync.refreshDirectory()
-            EnrollmentResult.Enrolled(candidate.deviceId)
         } catch (e: HubException) {
-            EnrollmentResult.Failed(errorOf(e, setup = false))
+            // A retry after a lost response is refused because the welcome is already stored: the device was added.
+            if (!(e is HubException.Http && e.code.code == "conflict" && welcomeStored(client, invite.pairId))) {
+                return EnrollmentResult.Failed(errorOf(e, setup = false))
+            }
         }
+        invite.pairSecret.fill(0) // wiped on use (SPEC §8 step 3)
+        sync.refreshDirectory()
+        return EnrollmentResult.Enrolled(candidate.deviceId)
+    }
+
+    private suspend fun welcomeStored(client: HubClient, pairId: String): Boolean = try {
+        client.pairStatus(pairId).status == "done"
+    } catch (_: HubException) {
+        false
     }
 
     suspend fun reject(invite: Invite) {
