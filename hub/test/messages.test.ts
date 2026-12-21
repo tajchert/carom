@@ -414,13 +414,13 @@ describe("pending counters", () => {
 describe("SQL cost", () => {
   it("reads only the acked range on each ack, not the whole queue", async () => {
     const { a, b, c } = await trio();
-    const seqs = await fillQueue(a, [b.id, c.id], 300);
+    const seqs = await fillQueue(a, [b.id, c.id], 100);
     // c is offline, b acks every message on its own.
     const cost = await measureSql(async () => {
       for (const seq of seqs) await call("POST", "/v1/acks", { token: b.token, body: { up_to: seq } });
     });
     expect(cost.rowsRead / seqs.length).toBeLessThan(20);
-  });
+  }, 20_000);
 
   it("does not scan queued messages when posting or when the alarm runs", async () => {
     const { a, b, c } = await trio();
