@@ -19,7 +19,7 @@ final class SystemMonitor {
         })
         let updates = pathObserver.updates
         pathTask = Task { @MainActor in
-            for await up in updates { onNetwork(up) }
+            for await path in updates { onNetwork(path.isSatisfied) }
         }
     }
 

@@ -121,17 +121,13 @@ public actor HubSocket {
         reconnectNow()
     }
 
-    /// Call from `NWPathMonitor` updates. A network that comes back reconnects at once.
+    /// Call on each `NetworkPathObserver` update. A network that comes back reconnects at once, and
+    /// so does a new path while usable (for example Wi-Fi to Ethernet): the old socket may be dead.
     public func networkPathChanged(isSatisfied: Bool) {
-        let wasUp = networkUp
         networkUp = isSatisfied
         if !isSatisfied {
             dropConnection(reconnect: false)
-        } else if !wasUp || connection == nil {
-            attempt = 0
-            reconnectNow()
         } else {
-            // The path changed (for example Wi-Fi to Ethernet): the old socket may be dead.
             attempt = 0
             reconnectNow()
         }
