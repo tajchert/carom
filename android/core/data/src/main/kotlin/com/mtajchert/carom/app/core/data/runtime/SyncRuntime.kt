@@ -5,6 +5,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.mtajchert.carom.app.core.data.repository.SessionRepository
 import com.mtajchert.carom.app.core.data.sync.CaromSync
 import com.mtajchert.carom.app.core.data.sync.HubProvider
 import com.mtajchert.carom.app.core.data.sync.SentListener
@@ -14,6 +15,7 @@ import com.mtajchert.carom.app.core.data.work.SyncWorkScheduler
 import com.mtajchert.carom.app.core.hub.HubClient
 import com.mtajchert.carom.app.core.hub.HubClientFactory
 import com.mtajchert.carom.app.core.hub.HubSocket
+import com.mtajchert.carom.app.core.model.SessionState
 import com.mtajchert.carom.app.core.security.SecretVault
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -23,6 +25,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -59,15 +65,16 @@ class HubSocketOpener @Inject constructor(
 }
 
 /**
- * Opens the WebSocket while the app is visible and closes it in the background
- * (docs/CLIENTS.md "Connection policy (phone)"). On every foreground it also sends what is queued
- * and refreshes the directory (which checks the keyring and pending removals).
+ * Opens the WebSocket while the app is visible and paired, and closes it in the background or on a
+ * wipe (docs/CLIENTS.md "Connection policy (phone)"). On every foreground it also sends what is
+ * queued and refreshes the directory (which checks the keyring and pending removals).
  */
 @Singleton
 class ForegroundSync @Inject constructor(
     private val sync: CaromSync,
     private val state: LiveConnectionState,
     private val opener: HubSocketOpener,
+    private val session: SessionRepository,
     private val log: SyncLog,
 ) : DefaultLifecycleObserver {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + loggingHandler(log, "foreground_failed"))
@@ -76,7 +83,9 @@ class ForegroundSync @Inject constructor(
     override fun onStart(owner: LifecycleOwner) {
         if (job?.isActive == true) return
         job = scope.launch {
-            foregroundRound(sync, log) { ForegroundSocketSession(sync, state, connect = opener::open, log = log).run() }
+            whilePaired(session.session.map { it is SessionState.Paired }) {
+                foregroundRound(sync, log) { ForegroundSocketSession(sync, state, connect = opener::open, log = log).run() }
+            }
         }
     }
 
@@ -84,6 +93,11 @@ class ForegroundSync @Inject constructor(
         job?.cancel()
         job = null
     }
+}
+
+/** Runs [block] while [paired] is true: a wipe (forgetting the Hub) cancels it, pairing again restarts it. */
+internal suspend fun whilePaired(paired: Flow<Boolean>, block: suspend () -> Unit) {
+    paired.distinctUntilChanged().collectLatest { if (it) block() }
 }
 
 /**
