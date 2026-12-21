@@ -3,6 +3,8 @@ package com.mtajchert.carom.app.core.data.sync
 import com.mtajchert.carom.app.core.hub.DeviceCredentials
 import com.mtajchert.carom.app.core.hub.HubClient
 import com.mtajchert.carom.app.core.hub.HubClientFactory
+import com.mtajchert.carom.app.core.hub.HubErrorCode
+import com.mtajchert.carom.app.core.hub.HubException
 import com.mtajchert.carom.app.core.hub.HubSocket
 import com.mtajchert.carom.app.core.hub.HubTokenProvider
 import com.mtajchert.carom.app.core.protocol.Identity
@@ -16,6 +18,8 @@ import com.mtajchert.carom.app.core.testing.security.InMemorySecretVault
 import com.mtajchert.carom.app.core.testing.sync.FakeCaromSync
 import com.mtajchert.carom.app.core.testing.sync.InMemorySyncState
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -63,6 +67,31 @@ class EnrollmentTest {
         enrollment().setUpNewHub(setupCode(hub.url.uppercase() + "/"), "Phone")
         val claimedBy = hub.activeDeviceIds.single()
         assertEquals(EnrollmentResult.Enrolled(claimedBy), enrollment().setUpNewHub(setupCode(), "Phone"))
+    }
+
+    @Test
+    fun `a spent setup token is told apart from a Hub that is already set up`() = runTest {
+        fun refusing(reason: String?) = object : HubClientFactory by hub.factory {
+            override fun client(baseUrl: String, tokenProvider: HubTokenProvider): HubClient {
+                val inner = hub.factory.client(baseUrl, tokenProvider)
+                return object : HubClient by inner {
+                    override suspend fun setup(setupToken: String, signPub: String, kxPub: String): DeviceCredentials =
+                        throw HubException.Http(
+                            409,
+                            HubErrorCode.CONFLICT,
+                            "conflict",
+                            buildJsonObject {
+                                put("error", buildJsonObject { put("code", "conflict") })
+                                reason?.let { put("reason", it) }
+                            },
+                        )
+                }
+            }
+        }
+        val spent = Enrollment(vault, refusing("setup_token_spent"), { null }, state, FakeCaromSync(), clock)
+        assertEquals(EnrollmentResult.Failed(EnrollmentError.SETUP_TOKEN_SPENT), spent.setUpNewHub(setupCode(), "Phone"))
+        val taken = Enrollment(vault, refusing(null), { null }, state, FakeCaromSync(), clock)
+        assertEquals(EnrollmentResult.Failed(EnrollmentError.ALREADY_SET_UP), taken.setUpNewHub(setupCode(), "Phone"))
     }
 
     @Test

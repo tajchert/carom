@@ -240,7 +240,7 @@ private fun Failed(error: EnrollmentError, onNewCode: () -> Unit, onDone: () -> 
         EnrollmentError.REFUSED -> R.string.feature_pairing_error_refused_title to R.string.feature_pairing_error_refused_body
         EnrollmentError.VERIFICATION_FAILED ->
             R.string.feature_pairing_error_suspicious_title to R.string.feature_pairing_error_suspicious_body
-        EnrollmentError.ALREADY_SET_UP, EnrollmentError.HUB_ERROR, EnrollmentError.ALREADY_PAIRED ->
+        EnrollmentError.ALREADY_SET_UP, EnrollmentError.SETUP_TOKEN_SPENT, EnrollmentError.HUB_ERROR, EnrollmentError.ALREADY_PAIRED ->
             R.string.feature_pairing_error_hub_title to R.string.feature_pairing_error_hub_body
     }
     PairingStepLayout(

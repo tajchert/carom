@@ -39,6 +39,9 @@ enum class EnrollmentError {
     /** `POST /v1/setup` was already done on this Hub. Join from a paired device instead. */
     ALREADY_SET_UP,
 
+    /** The Hub's setup token was spent when its last device left (SPEC §5.4). Run `carom-hub reset`, then scan the new code. */
+    SETUP_TOKEN_SPENT,
+
     /** Wrong setup token, or the Hub locked setup after failed attempts. */
     REFUSED,
 
@@ -258,7 +261,11 @@ class Enrollment(
 
     private fun errorOf(e: HubException, setup: Boolean): EnrollmentError = when (e) {
         is HubException.Http -> when (e.code.code) {
-            "conflict" -> if (setup) EnrollmentError.ALREADY_SET_UP else EnrollmentError.EXPIRED
+            "conflict" -> when {
+                !setup -> EnrollmentError.EXPIRED
+                e.isSetupTokenSpent -> EnrollmentError.SETUP_TOKEN_SPENT
+                else -> EnrollmentError.ALREADY_SET_UP
+            }
             "forbidden", "unauthorized", "rate_limited" -> EnrollmentError.REFUSED
             "not_found", "gone" -> EnrollmentError.EXPIRED
             else -> if (e.isRetryable) EnrollmentError.UNREACHABLE else EnrollmentError.HUB_ERROR

@@ -54,6 +54,8 @@
     <string name="feature_onboarding_error_unreachable_body">Check your internet connection and try again.</string>
     <string name="feature_onboarding_error_already_set_up_title">This Hub is already set up</string>
     <string name="feature_onboarding_error_already_set_up_body">Join instead: on a device that is already paired, open Add device and scan its code.</string>
+    <string name="feature_onboarding_error_setup_spent_title">This setup code was used up</string>
+    <string name="feature_onboarding_error_setup_spent_body">It stopped working when the Hub\'s last device left. Run carom-hub reset on the Hub, then scan the new code.</string>
     <string name="feature_onboarding_error_refused_setup_title">The setup code was refused</string>
     <string name="feature_onboarding_error_refused_setup_body">Your Hub didn\'t accept this code. Copy the newest code from carom-hub deploy and try again.</string>
     <string name="feature_onboarding_error_refused_join_title">Your Hub said no</string>

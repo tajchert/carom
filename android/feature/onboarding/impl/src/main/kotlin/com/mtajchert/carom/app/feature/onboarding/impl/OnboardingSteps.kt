@@ -340,6 +340,8 @@ internal fun FailedStep(step: OnboardingStep.Failed, actions: OnboardingActions)
         EnrollmentError.UNREACHABLE -> R.string.feature_onboarding_error_unreachable_title to R.string.feature_onboarding_error_unreachable_body
         EnrollmentError.ALREADY_SET_UP ->
             R.string.feature_onboarding_error_already_set_up_title to R.string.feature_onboarding_error_already_set_up_body
+        EnrollmentError.SETUP_TOKEN_SPENT ->
+            R.string.feature_onboarding_error_setup_spent_title to R.string.feature_onboarding_error_setup_spent_body
         EnrollmentError.REFUSED -> if (setup) {
             R.string.feature_onboarding_error_refused_setup_title to R.string.feature_onboarding_error_refused_setup_body
         } else {

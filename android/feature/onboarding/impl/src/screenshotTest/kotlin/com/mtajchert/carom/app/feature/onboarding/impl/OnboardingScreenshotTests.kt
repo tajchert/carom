@@ -114,6 +114,11 @@ fun FailedExpiredScreenshotTest() = Onboarding(OnboardingStep.Failed(ConnectMode
 fun FailedAlreadySetUpScreenshotTest() = Onboarding(OnboardingStep.Failed(ConnectMode.SETUP, EnrollmentError.ALREADY_SET_UP))
 
 @PreviewTest
+@PhonePreview
+@Composable
+fun FailedSetupSpentScreenshotTest() = Onboarding(OnboardingStep.Failed(ConnectMode.SETUP, EnrollmentError.SETUP_TOKEN_SPENT))
+
+@PreviewTest
 @PhoneThemePreviews
 @Composable
 fun NameScreenshotTest() = Onboarding(OnboardingStep.Name("Pixel 9 Pro"))
