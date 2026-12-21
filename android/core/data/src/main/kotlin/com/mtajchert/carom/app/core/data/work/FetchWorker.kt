@@ -21,9 +21,11 @@ class FetchWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val sync: CaromSync,
     private val live: LiveConnectionState,
+    private val pending: PendingSyncWork,
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        pending.fetch.started()
         if (live.connected.value) return Result.success()
         sync.flushOutbox()
         return when (val result = sync.fetchMessages()) {

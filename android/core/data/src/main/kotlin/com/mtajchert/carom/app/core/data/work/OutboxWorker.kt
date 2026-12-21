@@ -14,6 +14,7 @@ import com.mtajchert.carom.app.core.data.sync.CaromSync
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -27,9 +28,14 @@ class OutboxWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted params: WorkerParameters,
     private val sync: CaromSync,
+    private val pending: PendingSyncWork,
 ) : CoroutineWorker(context, params) {
 
-    override suspend fun doWork(): Result = if (flushOutbox(sync)) Result.retry() else Result.success()
+    override suspend fun doWork(): Result {
+        // Before reading the outbox, so a send queued from here on enqueues a round behind this one.
+        pending.outbox.started()
+        return if (flushOutbox(sync)) Result.retry() else Result.success()
+    }
 
     companion object {
         const val UNIQUE_NAME = "carom-outbox"
@@ -45,6 +51,27 @@ internal suspend fun flushOutbox(sync: CaromSync): Boolean {
     val flush = sync.flushOutbox()
     if (flush.sent > 0) sync.fetchMessages()
     return flush.nextAttemptAt != null
+}
+
+/** A unique-work request that is enqueued and has not started; another request then adds nothing. */
+class PendingRequest {
+    private val pending = AtomicBoolean(false)
+
+    /** True when no request is waiting, and marks one as waiting. */
+    fun claim(): Boolean = pending.compareAndSet(false, true)
+
+    /** The waiting request started running (or was cancelled). */
+    fun started() = pending.set(false)
+}
+
+/**
+ * Sync work requests waiting to start, so an offline device appends at most one round behind a
+ * running or backing-off one instead of one per queued send.
+ */
+@Singleton
+class PendingSyncWork @Inject constructor() {
+    val outbox = PendingRequest()
+    val fetch = PendingRequest()
 }
 
 /** Schedules background sync work (docs/CLIENTS.md "Connection policy (phone)"). */
@@ -66,12 +93,14 @@ interface SyncWorkScheduler {
 @Singleton
 class WorkManagerSyncScheduler @Inject constructor(
     private val workManagerProvider: Provider<WorkManager>,
+    private val pending: PendingSyncWork,
 ) : SyncWorkScheduler {
     private val workManager: WorkManager get() = workManagerProvider.get()
 
     private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
     override fun scheduleOutboxFlush(delayMs: Long) {
+        if (!pending.outbox.claim()) return
         val request = OneTimeWorkRequestBuilder<OutboxWorker>()
             .setConstraints(network)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_SECONDS, TimeUnit.SECONDS)
@@ -82,24 +111,27 @@ class WorkManagerSyncScheduler @Inject constructor(
     }
 
     override fun scheduleFetch() {
+        if (!pending.fetch.claim()) return
         val request = OneTimeWorkRequestBuilder<FetchWorker>()
             .setConstraints(network)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_SECONDS, TimeUnit.SECONDS)
             .addTag(TAG)
             .build()
-        // A fetch that has not started yet already covers this request; a running one may have
-        // finished its last page, so a new request is appended behind it.
+        // A running fetch may have finished its last page, so a new request is appended behind it.
         workManager.enqueueUniqueWork(FetchWorker.UNIQUE_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
     override fun cancelAll() {
         workManager.cancelAllWorkByTag(TAG)
+        pending.outbox.started()
+        pending.fetch.started()
     }
 
     internal companion object {
         /**
          * REPLACE cancelled a running flush mid-POST and reset its backoff; KEEP would drop a request
-         * made after a running flush read the outbox. Appending behind it can do neither.
+         * made after a running flush read the outbox. Appending behind it can do neither, and
+         * [PendingSyncWork] keeps the chain to one waiting round.
          */
         val OUTBOX_POLICY = ExistingWorkPolicy.APPEND_OR_REPLACE
 
