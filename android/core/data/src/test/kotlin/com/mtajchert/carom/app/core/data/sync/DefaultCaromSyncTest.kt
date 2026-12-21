@@ -4,6 +4,7 @@ import com.mtajchert.carom.app.core.hub.HubClient
 import com.mtajchert.carom.app.core.hub.HubErrorCode
 import com.mtajchert.carom.app.core.hub.HubException
 import com.mtajchert.carom.app.core.hub.HubMessage
+import com.mtajchert.carom.app.core.hub.HubSocketEvent
 import com.mtajchert.carom.app.core.model.ConnectionStatus
 import com.mtajchert.carom.app.core.protocol.DeviceKind
 import com.mtajchert.carom.app.core.protocol.Envelopes
@@ -11,9 +12,13 @@ import com.mtajchert.carom.app.core.protocol.MessageBodies
 import com.mtajchert.carom.app.core.protocol.MessageTypes
 import com.mtajchert.carom.app.core.protocol.ReceiveRule
 import com.mtajchert.carom.app.core.protocol.parseJsonOrNull
+import com.mtajchert.carom.app.core.data.runtime.ForegroundSocketSession
+import com.mtajchert.carom.app.core.data.runtime.LiveConnectionState
 import com.mtajchert.carom.app.core.testing.hub.FakeHub
+import com.mtajchert.carom.app.core.testing.runtime.FakeHubSocket
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -85,12 +90,12 @@ class DefaultCaromSyncTest {
         handler.failWith = IOException("disk")
 
         assertEquals(FetchResult.Failed(retryable = true), mac.sync.fetchMessages())
-        // Only the message before the failed one is acknowledged.
+        // Only the message before the failed one is handled and acknowledged; the later one waits for it.
         assertEquals(2, h.hub.pendingFor(mac.id))
-        assertEquals(listOf("before", "after"), mac.received(MessageTypes.NOTIFICATION_POSTED).map { it.payload.body.getValue("key").toString().trim('"') })
+        assertEquals(listOf("before"), mac.received(MessageTypes.NOTIFICATION_POSTED).map { it.payload.body.getValue("key").toString().trim('"') })
 
         handler.failWith = null
-        assertEquals(FetchResult.Fetched(handled = 1, dropped = 1), mac.sync.fetchMessages())
+        assertEquals(FetchResult.Fetched(handled = 2, dropped = 0), mac.sync.fetchMessages())
         assertEquals(0, h.hub.pendingFor(mac.id))
         assertEquals(1, handler.received.size)
         assertEquals(2, mac.received(MessageTypes.NOTIFICATION_POSTED).size)
@@ -134,14 +139,38 @@ class DefaultCaromSyncTest {
         handler.failWith = IOException("disk")
 
         assertNull(mac.sync.process(listOf(pending[0])))
-        // Acking the later seq would also ack the held one.
+        // Acking the later seq would also ack the held one, and handling it would reorder them.
         assertNull(mac.sync.process(listOf(pending[1])))
-        assertEquals(1, mac.received(MessageTypes.NOTIFICATION_POSTED).size)
+        assertEquals(0, mac.received(MessageTypes.NOTIFICATION_POSTED).size)
 
         handler.failWith = null
-        assertEquals(FetchResult.Fetched(handled = 1, dropped = 1), mac.sync.fetchMessages())
+        assertEquals(FetchResult.Fetched(handled = 2, dropped = 0), mac.sync.fetchMessages())
         assertEquals(0, h.hub.pendingFor(mac.id))
         assertEquals(1, handler.received.size)
+        assertEquals(1, mac.received(MessageTypes.NOTIFICATION_POSTED).size)
+    }
+
+    @Test
+    fun `a message held on the live socket recovers without an outside fetch`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        phone.sync.send(MessageTypes.CLIPBOARD_SET, clipboard("held"))
+        phone.sync.send(MessageTypes.NOTIFICATION_POSTED, posted("k"))
+        val pending = mac.rawClient().messages(10).messages
+        val handler = mac.handlers.getValue(MessageTypes.CLIPBOARD_SET)
+        handler.failWith = IOException("disk")
+        val socket = FakeHubSocket()
+        val session = ForegroundSocketSession(mac.sync, LiveConnectionState(), connect = { socket.takeUnless { it.closed } }, sleep = { handler.failWith = null })
+        val job = backgroundScope.launch { session.run() }
+        socket.send(HubSocketEvent.Open)
+        pending.forEach { socket.send(HubSocketEvent.Message(it.seq, it.envelope)) }
+        runCurrent()
+
+        assertEquals(1, handler.received.size)
+        assertEquals(1, mac.received(MessageTypes.NOTIFICATION_POSTED).size)
+        assertEquals(0, h.hub.pendingFor(mac.id))
+        job.cancel()
     }
 
     @Test

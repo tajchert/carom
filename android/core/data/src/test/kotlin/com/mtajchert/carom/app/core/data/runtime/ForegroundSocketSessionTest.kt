@@ -1,8 +1,11 @@
 package com.mtajchert.carom.app.core.data.runtime
 
+import com.mtajchert.carom.app.core.data.sync.CaromSync
+import com.mtajchert.carom.app.core.data.sync.FetchResult
 import com.mtajchert.carom.app.core.hub.Backoff
 import com.mtajchert.carom.app.core.hub.HubErrorCode
 import com.mtajchert.carom.app.core.hub.HubException
+import com.mtajchert.carom.app.core.hub.HubMessage
 import com.mtajchert.carom.app.core.hub.HubSocket
 import com.mtajchert.carom.app.core.hub.HubSocketEvent
 import com.mtajchert.carom.app.core.testing.runtime.FakeHubSocket
@@ -60,6 +63,32 @@ class ForegroundSocketSessionTest {
         runCurrent()
         assertTrue(socket.closed)
         assertFalse(state.connected.value)
+    }
+
+    @Test
+    fun `a held frame starts one recovery fetch that retries while the hub is unreachable`() = runTest {
+        val fetchResults = ArrayDeque(listOf(FetchResult.Failed(retryable = true), FetchResult.Fetched(1, 0), FetchResult.Fetched(1, 0)))
+        var fetches = 0
+        val holding = object : CaromSync by sync {
+            override suspend fun process(messages: List<HubMessage>): Long? = null
+            override suspend fun fetchMessages(): FetchResult = fetchResults.removeFirst().also { fetches++ }
+        }
+        val socket = FakeHubSocket()
+        val job = backgroundScope.launch {
+            var opened = false
+            ForegroundSocketSession(holding, state, connect = { socket.takeUnless { opened }.also { opened = true } }, sleep = { sleeps += it }).run()
+        }
+        socket.send(HubSocketEvent.Open)
+        socket.send(HubSocketEvent.Message(7, JsonObject(emptyMap())))
+        runCurrent()
+        socket.send(HubSocketEvent.Message(8, JsonObject(emptyMap())))
+        runCurrent()
+
+        assertEquals(emptyList<Long>(), socket.acks)
+        // Retried once after the unreachable Hub, then the later held frame started a new recovery.
+        assertEquals(3, fetches)
+        assertEquals(listOf(2_000L, 10_000L, 2_000L), sleeps)
+        job.cancel()
     }
 
     @Test

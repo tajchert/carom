@@ -9,7 +9,10 @@ import com.mtajchert.carom.app.core.hub.HubMessage
 import com.mtajchert.carom.app.core.hub.HubSocket
 import com.mtajchert.carom.app.core.hub.HubSocketEvent
 import com.mtajchert.carom.app.core.model.ConnectionStatus
+import com.mtajchert.carom.app.core.data.sync.FetchResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -19,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -99,40 +103,71 @@ class ForegroundSocketSession(
         }
     }
 
-    private suspend fun pump(socket: HubSocket): Next {
+    private suspend fun pump(socket: HubSocket): Next = coroutineScope {
         var next = Next.RECONNECT
         var wiped = false
-        socket.events.collect { event ->
-            when (event) {
-                HubSocketEvent.Open -> {
-                    backoff.reset()
-                    state.setConnected(true)
-                }
-                is HubSocketEvent.Message ->
-                    sync.process(listOf(HubMessage(event.seq, event.envelope)))?.let { socket.ack(it) }
-                HubSocketEvent.DirectoryChanged -> sync.refreshDirectory()
-                is HubSocketEvent.PairCandidate -> state.emitPair(event)
-                HubSocketEvent.Revoked -> {
-                    // SPEC §5.4: the revoked frame wipes right away.
-                    if (!wiped) sync.onRevoked()
-                    wiped = true
-                    next = Next.STOP
-                }
-                is HubSocketEvent.Closed -> if (event.code == HubSocket.REVOKED_CLOSE_CODE) {
-                    if (!wiped) sync.onRevoked()
-                    wiped = true
-                    next = Next.STOP
-                }
-                is HubSocketEvent.Failure -> {
-                    val error = event.error
-                    if (error is HubException.Http && error.code == HubErrorCode.UNAUTHORIZED) {
-                        // Let the engine see the 401 on a normal route, which latches "pair again".
-                        sync.fetchMessages()
-                        if (sync.status.value == ConnectionStatus.REJECTED) next = Next.STOP
+        var recovery: Job? = null
+        try {
+            socket.events.collect { event ->
+                when (event) {
+                    HubSocketEvent.Open -> {
+                        backoff.reset()
+                        state.setConnected(true)
+                    }
+                    is HubSocketEvent.Message -> {
+                        val acked = sync.process(listOf(HubMessage(event.seq, event.envelope)))
+                        if (acked != null) {
+                            socket.ack(acked)
+                        } else if (recovery?.isActive != true) {
+                            // A held message is only re-read by a fetch; the socket never sends it again.
+                            recovery = launch { recover() }
+                        }
+                    }
+                    HubSocketEvent.DirectoryChanged -> sync.refreshDirectory()
+                    is HubSocketEvent.PairCandidate -> state.emitPair(event)
+                    HubSocketEvent.Revoked -> {
+                        // SPEC §5.4: the revoked frame wipes right away.
+                        if (!wiped) sync.onRevoked()
+                        wiped = true
+                        next = Next.STOP
+                    }
+                    is HubSocketEvent.Closed -> if (event.code == HubSocket.REVOKED_CLOSE_CODE) {
+                        if (!wiped) sync.onRevoked()
+                        wiped = true
+                        next = Next.STOP
+                    }
+                    is HubSocketEvent.Failure -> {
+                        val error = event.error
+                        if (error is HubException.Http && error.code == HubErrorCode.UNAUTHORIZED) {
+                            // Let the engine see the 401 on a normal route, which latches "pair again".
+                            sync.fetchMessages()
+                            if (sync.status.value == ConnectionStatus.REJECTED) next = Next.STOP
+                        }
                     }
                 }
             }
+        } finally {
+            recovery?.cancel()
         }
-        return next
+        next
+    }
+
+    private suspend fun recover() {
+        for (delayMs in RECOVERY_DELAYS_MS) {
+            sleep(delayMs)
+            val result = try {
+                sync.fetchMessages()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.log("socket_recovery_failed", e.javaClass.simpleName)
+                return
+            }
+            if (result !is FetchResult.Failed || !result.retryable) return
+        }
+    }
+
+    private companion object {
+        val RECOVERY_DELAYS_MS = listOf(2_000L, 10_000L, 30_000L)
     }
 }

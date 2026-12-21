@@ -462,26 +462,39 @@ class DefaultCaromSync(
         }
     }
 
+    /**
+     * Handles messages in seq order and stops at the first one held back (a transient handler
+     * failure, or an unknown sender while the Hub is unreachable): later ones wait for it, so they
+     * are neither dispatched out of order nor acked past it. Handling the held seq clears the hold.
+     */
     private suspend fun processSorted(sorted: List<HubMessage>): ProcessOutcome {
-        val firstPass = sorted.map { it to receiveOne(it) }
-        var retried: List<Pair<HubMessage, Outcome<*, ReceiveError>?>> = emptyList()
+        var refreshed = false
         var refreshFailed = false
-        val unknownSender = firstPass.filter { (_, r) -> r is Outcome.Err && r.error in REFRESH_FIRST }
-        if (unknownSender.isNotEmpty()) {
-            // SPEC §3.3 rule 4: refresh the directory and the keyring once, then re-check.
-            val failuresBefore = retryableFailures.get()
-            session()?.let { s -> directoryLock.withLock { refreshDirectoryLocked(s, checkKeyring = true) } }
-            refreshFailed = retryableFailures.get() != failuresBefore
-            retried = unknownSender.map { (m, _) -> m to receiveOne(m) }
+        var handled = 0
+        var dropped = 0
+        var maxSeq: Long? = null
+        for (m in sorted) {
+            val heldAt = redeliverFrom
+            if (heldAt != null && m.seq > heldAt) break
+            var r = receiveOne(m)
+            if (!refreshed && r is Outcome.Err && r.error in REFRESH_FIRST) {
+                // SPEC §3.3 rule 4: refresh the directory and the keyring once, then re-check.
+                refreshed = true
+                val failuresBefore = retryableFailures.get()
+                session()?.let { s -> directoryLock.withLock { refreshDirectoryLocked(s, checkKeyring = true) } }
+                refreshFailed = retryableFailures.get() != failuresBefore
+                r = receiveOne(m)
+            }
+            // Not dropped for good when the refresh could not reach the Hub, or a handler failed transiently.
+            if (r == null || (refreshFailed && r is Outcome.Err && r.error in REFRESH_FIRST)) {
+                redeliverFrom = minOf(heldAt ?: Long.MAX_VALUE, m.seq)
+                break
+            }
+            if (m.seq == heldAt) redeliverFrom = null
+            if (r is Outcome.Ok) handled++ else dropped++
+            maxSeq = m.seq
         }
-        val final = firstPass.map { (m, r) -> retried.firstOrNull { it.first === m } ?: (m to r) }
-        // Not dropped for good when the refresh could not reach the Hub, or a handler failed transiently.
-        val retryFrom = final.firstOrNull { (_, r) -> r == null || (refreshFailed && r is Outcome.Err && r.error in REFRESH_FIRST) }
-            ?.first?.seq
-        if (retryFrom != null) redeliverFrom = minOf(redeliverFrom ?: Long.MAX_VALUE, retryFrom)
-        val ackable = redeliverFrom?.let { limit -> final.filter { it.first.seq < limit } } ?: final
-        val handled = ackable.count { it.second is Outcome.Ok }
-        return ProcessOutcome(ackable.maxOfOrNull { it.first.seq }, handled, ackable.size - handled)
+        return ProcessOutcome(maxSeq, handled, dropped)
     }
 
     /**
