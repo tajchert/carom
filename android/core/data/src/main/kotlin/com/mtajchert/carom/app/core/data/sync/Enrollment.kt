@@ -22,6 +22,8 @@ import com.mtajchert.carom.app.core.security.VaultContents
 import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
+import java.net.URI
+import java.net.URISyntaxException
 
 /** Persists where this device is enrolled (non-secret), e.g. in DataStore. */
 interface EnrollmentStore {
@@ -107,7 +109,7 @@ class Enrollment(
     private suspend fun setUp(payload: QrPayload.Setup, deviceName: String): EnrollmentResult {
         val current = vault.load()
         if (current.isUsable) return EnrollmentResult.Failed(EnrollmentError.ALREADY_PAIRED)
-        val identity = current.pendingSetup?.takeIf { it.hubUrl == payload.hub }?.identity
+        val identity = current.pendingSetup?.takeIf { sameHub(it.hubUrl, payload.hub) }?.identity
             ?: Identity.generate(rng).also { generated ->
                 vault.update { it.copy(pendingSetup = PendingSetup(payload.hub, generated)) }
             }
@@ -262,3 +264,20 @@ class Enrollment(
 
 /** A complete identity that also knows its Hub; one without the URL cannot sync and may be replaced. */
 private val VaultContents.isUsable: Boolean get() = isComplete && hubUrl != null
+
+/** Whether two Hub URLs name the same origin, ignoring scheme and host case, a default port and a trailing slash. */
+internal fun sameHub(a: String, b: String): Boolean = hubOrigin(a) == hubOrigin(b)
+
+private fun hubOrigin(url: String): String = try {
+    val uri = URI(url.trim())
+    val scheme = uri.scheme?.lowercase()
+    val host = uri.host?.lowercase()
+    if (scheme == null || host == null) {
+        url.trim().trimEnd('/')
+    } else {
+        val port = uri.port.takeUnless { it == -1 || (scheme == "https" && it == 443) || (scheme == "http" && it == 80) }
+        "$scheme://$host${port?.let { ":$it" } ?: ""}${uri.rawPath.orEmpty().trimEnd('/')}"
+    }
+} catch (_: URISyntaxException) {
+    url.trim().trimEnd('/')
+}

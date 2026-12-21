@@ -17,6 +17,7 @@ import com.mtajchert.carom.app.core.testing.sync.FakeCaromSync
 import com.mtajchert.carom.app.core.testing.sync.InMemorySyncState
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -49,6 +50,19 @@ class EnrollmentTest {
         assertTrue(contents.isComplete)
         assertNull(contents.pendingSetup)
         assertEquals(listOf(claimedBy), hub.activeDeviceIds)
+    }
+
+    @Test
+    fun `a repeated setup matches the pending identity by Hub origin`() = runTest {
+        assertTrue(sameHub("https://Hub.Example.com/", "https://hub.example.com"))
+        assertTrue(sameHub("HTTPS://hub.example.com:443/carom/", "https://hub.example.com/carom"))
+        assertFalse(sameHub("https://hub.example.com", "https://other.example.com"))
+        assertFalse(sameHub("https://hub.example.com:8443", "https://hub.example.com"))
+
+        repeatableHub.dropNextSetupResponse = true
+        enrollment().setUpNewHub(setupCode(hub.url.uppercase() + "/"), "Phone")
+        val claimedBy = hub.activeDeviceIds.single()
+        assertEquals(EnrollmentResult.Enrolled(claimedBy), enrollment().setUpNewHub(setupCode(), "Phone"))
     }
 
     @Test
