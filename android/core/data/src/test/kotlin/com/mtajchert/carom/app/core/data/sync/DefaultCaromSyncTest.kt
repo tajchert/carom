@@ -12,6 +12,9 @@ import com.mtajchert.carom.app.core.protocol.MessageTypes
 import com.mtajchert.carom.app.core.protocol.ReceiveRule
 import com.mtajchert.carom.app.core.protocol.parseJsonOrNull
 import com.mtajchert.carom.app.core.testing.hub.FakeHub
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
@@ -260,6 +263,57 @@ class DefaultCaromSyncTest {
         assertEquals(1, flush.sent)
         assertNull(flush.nextAttemptAt)
         assertEquals(ConnectionStatus.IDLE, phone.sync.status.value)
+    }
+
+    @Test
+    fun `a flush stops at the first network failure and leaves the rest due`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        h.join(phone, "Mac")
+        repeat(3) {
+            h.hub.failures["POST /v1/messages"] = FakeHub.networkFailure()
+            assertTrue(phone.sync.send(MessageTypes.CLIPBOARD_SET, clipboard("item $it")) is SendResult.Queued)
+        }
+        h.clock.advance(60_000)
+        h.hub.requests.clear()
+        h.hub.failures["POST /v1/messages"] = FakeHub.networkFailure()
+
+        val flush = phone.sync.flushOutbox()
+        assertEquals(1, h.hub.requests.count { it == "POST /v1/messages" })
+        assertEquals(0, flush.sent)
+        assertTrue(flush.nextAttemptAt!! <= h.clock.now())
+
+        // The two that were not tried go now; the failed one waits out its own backoff.
+        assertEquals(2, phone.sync.flushOutbox().sent)
+        h.clock.advance(60_000)
+        assertEquals(1, phone.sync.flushOutbox().sent)
+    }
+
+    @Test
+    fun `a send is stored at once while a flush waits on the network and goes out after it`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        h.hub.failures["POST /v1/messages"] = FakeHub.networkFailure()
+        assertTrue(phone.sync.send(MessageTypes.NOTIFICATION_POSTED, posted("older")) is SendResult.Queued)
+        h.clock.advance(60_000)
+        h.hub.requests.clear()
+        val gate = CompletableDeferred<Unit>().also { phone.postGate = it }
+
+        val flush = async { phone.sync.flushOutbox() }
+        runCurrent()
+        val send = async { phone.sync.send(MessageTypes.NOTIFICATION_POSTED, posted("newer")) }
+        runCurrent()
+        // The flush is stuck in its post (the gate sits in front of the Hub); the new item is stored anyway.
+        assertEquals(2, phone.outbox.all.count { it.state == OutboxState.PENDING })
+        assertEquals(0, h.hub.requests.count { it == "POST /v1/messages" })
+
+        gate.complete(Unit)
+        assertEquals(1, flush.await().sent)
+        assertTrue(send.await() is SendResult.Sent)
+        assertEquals(2, h.hub.requests.count { it == "POST /v1/messages" })
+        mac.sync.fetchMessages()
+        assertEquals(listOf("older", "newer"), mac.received(MessageTypes.NOTIFICATION_POSTED).map { it.payload.body["key"].toString().trim('"') })
     }
 
     @Test

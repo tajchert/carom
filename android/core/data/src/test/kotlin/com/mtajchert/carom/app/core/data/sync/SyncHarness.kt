@@ -1,7 +1,9 @@
 package com.mtajchert.carom.app.core.data.sync
 
 import com.mtajchert.carom.app.core.hub.HubClient
+import com.mtajchert.carom.app.core.hub.PostMessageResult
 import com.mtajchert.carom.app.core.protocol.DeviceKind
+import com.mtajchert.carom.app.core.protocol.Envelope
 import com.mtajchert.carom.app.core.protocol.MessageTypes
 import com.mtajchert.carom.app.core.protocol.QrPayload
 import com.mtajchert.carom.app.core.protocol.ReceiveRule
@@ -13,6 +15,7 @@ import com.mtajchert.carom.app.core.testing.sync.InMemoryDirectoryStore
 import com.mtajchert.carom.app.core.testing.sync.InMemoryOutboxStore
 import com.mtajchert.carom.app.core.testing.sync.InMemorySeenMessageStore
 import com.mtajchert.carom.app.core.testing.sync.InMemorySyncState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -60,8 +63,18 @@ class TestDevice(val name: String, val kind: DeviceKind, val hub: FakeHub, val c
     /** Caps the user's settings withhold from the published record ([LocalDeviceProfile.withheldCaps]). */
     var withheldCaps: Set<String> = emptySet()
 
+    /** When set, every `POST /v1/messages` waits for it, like a request on a black-holed network. */
+    var postGate: CompletableDeferred<Unit>? = null
+
     private val hubProvider = HubProvider {
-        state.enrollment?.let { (url, _, _) -> hub.factory.client(url) { vault.load().deviceToken } }
+        state.enrollment?.let { (url, _, _) -> gated(hub.factory.client(url) { vault.load().deviceToken }) }
+    }
+
+    private fun gated(client: HubClient): HubClient = object : HubClient by client {
+        override suspend fun postMessage(envelope: Envelope): PostMessageResult {
+            postGate?.await()
+            return client.postMessage(envelope)
+        }
     }
 
     val sync = DefaultCaromSync(

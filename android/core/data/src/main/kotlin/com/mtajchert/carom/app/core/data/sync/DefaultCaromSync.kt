@@ -89,7 +89,14 @@ class DefaultCaromSync(
     private val sentListener: SentListener = SentListener.NONE,
 ) : CaromSync {
 
+    /** Guards writing new outbox items and choosing what a flush posts; never held across a request. */
     private val outboxLock = Mutex()
+
+    /** One poster at a time, so items go out oldest first and no item is posted twice at once. */
+    private val postLock = Mutex()
+
+    /** msg_ids a [send] persisted and posts itself; a flush leaves them alone. Guarded by [outboxLock]. */
+    private val claimed = mutableSetOf<String>()
     private val receiveLock = Mutex()
     private val directoryLock = Mutex()
 
@@ -148,16 +155,53 @@ class DefaultCaromSync(
         onlyTo: Set<String>?,
         collapse: Boolean,
         ttlS: Long?,
-    ): SendResult = outboxLock.withLock {
-        val s = session() ?: return SendResult.NotPaired
+    ): SendResult {
+        val (s, item) = when (val prepared = outboxLock.withLock { prepare(type, body, replyTo, replyToSender, onlyTo, collapse, ttlS) }) {
+            is Prepared.Ready -> prepared
+            is Prepared.Done -> return prepared.result
+        }
+        return try {
+            postLock.withLock {
+                // Gone when the device was wiped while this send waited for a running flush.
+                if (outbox.get(item.msgId)?.state != OutboxState.PENDING) return SendResult.NotPaired
+                when (val result = attempt(s, item)) {
+                    is Attempt.Sent -> {
+                        sentListener.onSent()
+                        SendResult.Sent(item.msgId, result.online)
+                    }
+                    is Attempt.Retry -> SendResult.Queued(item.msgId)
+                    is Attempt.Dropped -> SendResult.Dropped(item.msgId, result.code)
+                }
+            }
+        } finally {
+            outboxLock.withLock { claimed -= item.msgId }
+        }
+    }
+
+    private sealed interface Prepared {
+        data class Ready(val session: Session, val item: OutboxItem) : Prepared
+        data class Done(val result: SendResult) : Prepared
+    }
+
+    /** Seals and stores a new pending item and claims it for the caller; a [SendResult] when there is nothing to post. */
+    private suspend fun prepare(
+        type: String,
+        body: JsonObject,
+        replyTo: String?,
+        replyToSender: String?,
+        onlyTo: Set<String>?,
+        collapse: Boolean,
+        ttlS: Long?,
+    ): Prepared {
+        val s = session() ?: return Prepared.Done(SendResult.NotPaired)
         val records = directory.all().mapNotNull { it.record }
         var to = Routing.recipients(type, s.identity.deviceId, records, replyToSender = replyToSender)
         if (onlyTo != null) to = to.filter { it in onlyTo }
-        if (to.isEmpty()) return SendResult.NoRecipients
+        if (to.isEmpty()) return Prepared.Done(SendResult.NoRecipients)
 
         val now = clock.now()
         val payload = Payload(type = type, ts = now, body = body, replyTo = replyTo)
-        if (payload.encode(pad = false).size > Protocol.Limits.MAX_PLAINTEXT) return SendResult.TooLarge
+        if (payload.encode(pad = false).size > Protocol.Limits.MAX_PLAINTEXT) return Prepared.Done(SendResult.TooLarge)
         val msgId = ids.next()
         val ttl = ttlS ?: MessageTypes.defaultTtlS(type)
         val envelope = seal(s.identity, s.key, msgId, to, ttl, payload, collapse)
@@ -171,26 +215,27 @@ class DefaultCaromSync(
             state = OutboxState.PENDING,
         )
         outbox.put(item)
-        return when (val result = attempt(s, item)) {
-            is Attempt.Sent -> {
-                sentListener.onSent()
-                SendResult.Sent(msgId, result.online)
-            }
-            is Attempt.Retry -> SendResult.Queued(msgId)
-            is Attempt.Dropped -> SendResult.Dropped(msgId, result.code)
-        }
+        claimed += msgId
+        return Prepared.Ready(s, item)
     }
 
-    override suspend fun flushOutbox(): FlushResult = outboxLock.withLock {
+    override suspend fun flushOutbox(): FlushResult = postLock.withLock {
         val s = session() ?: return FlushResult(0, 0, 0, null)
         var sent = 0
         var dropped = 0
         var retry = 0
-        outbox.prune(clock.now())
-        for (item in outbox.due(clock.now(), FLUSH_BATCH)) {
-            when (attempt(s, item)) {
+        val due = outboxLock.withLock {
+            outbox.prune(clock.now())
+            outbox.due(clock.now(), FLUSH_BATCH).filter { it.msgId !in claimed }
+        }
+        for (item in due) {
+            when (val result = attempt(s, item)) {
                 is Attempt.Sent -> sent++
-                is Attempt.Retry -> retry++
+                is Attempt.Retry -> {
+                    retry++
+                    // The rest would wait out the same timeout; they stay due for the next flush.
+                    if (result.unreachable) break
+                }
                 is Attempt.Dropped -> dropped++
             }
         }
@@ -233,7 +278,7 @@ class DefaultCaromSync(
 
     private sealed interface Attempt {
         data class Sent(val online: Set<String>) : Attempt
-        data object Retry : Attempt
+        data class Retry(val unreachable: Boolean) : Attempt
         data class Dropped(val code: String) : Attempt
     }
 
@@ -263,7 +308,7 @@ class DefaultCaromSync(
                     }
                     e.isRetryable -> {
                         failed(e)
-                        return retry(item, e.code.code)
+                        return retry(item, e.code.code, unreachable = false)
                     }
                     else -> {
                         failed(e)
@@ -272,7 +317,7 @@ class DefaultCaromSync(
                 }
             } catch (e: HubException) {
                 failed(e)
-                return retry(item, "network")
+                return retry(item, "network", unreachable = true)
             }
         }
         return drop(item, "conflict")
@@ -318,12 +363,12 @@ class DefaultCaromSync(
         )
     }
 
-    private suspend fun retry(item: OutboxItem, code: String): Attempt {
+    private suspend fun retry(item: OutboxItem, code: String, unreachable: Boolean): Attempt {
         val attempts = item.attempts + 1
         val delay = (RETRY_BASE_MS shl (attempts - 1).coerceAtMost(10)).coerceAtMost(RETRY_MAX_MS)
         outbox.put(item.copy(attempts = attempts, nextAttemptAt = clock.now() + delay, lastError = code))
         log.log("send_retry", code)
-        return Attempt.Retry
+        return Attempt.Retry(unreachable)
     }
 
     private suspend fun drop(item: OutboxItem, code: String): Attempt {
