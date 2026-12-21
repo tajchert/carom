@@ -641,7 +641,7 @@ public actor SyncEngine {
     /// Renames this device (the only device a user can rename).
     public func rename(_ name: String) async throws {
         state.deviceName = name
-        persist()
+        persistImmediately()
         try await publishRecord()
     }
 
@@ -650,7 +650,7 @@ public actor SyncEngine {
         var receive = state.receive ?? Routing.defaultReceive(config.kind)
         receive[type.rawValue] = rule
         state.receive = receive
-        persist()
+        persistImmediately()
         try await publishRecord()
     }
 

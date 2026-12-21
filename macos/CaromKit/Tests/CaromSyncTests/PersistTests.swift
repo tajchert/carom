@@ -62,6 +62,18 @@ struct PersistTests {
         #expect(store.saves == before + 1)
     }
 
+    @Test("a rename or a receive rule is written at once")
+    func userChangesWriteAtOnce() async throws {
+        let hub = FakeHub()
+        let (mac, store) = await device("Mac", hub: hub, delay: .seconds(3600))
+        try await mac.engine.setup(hubURL: hubURL, setupToken: hub.setupToken)
+        try await mac.engine.rename("Studio")
+        #expect(store.load()?.deviceName == "Studio")
+        try await mac.engine.setReceiveRule(nil, for: .clipboardSet)
+        #expect(store.load()?.receive?[MessageType.clipboardSet.rawValue] == nil)
+        #expect(store.load()?.receive != nil)
+    }
+
     @Test("the delayed write happens on its own")
     func writesAfterDelay() async throws {
         let hub = FakeHub()
