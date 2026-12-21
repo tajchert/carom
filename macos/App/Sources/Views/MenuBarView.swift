@@ -27,6 +27,8 @@ struct MenuBarView: View {
                 ActivityList()
             } else if model.phase == .onboarding {
                 notSetUp
+            } else if case .keysUnavailable = model.phase {
+                keysUnavailable
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 80)
@@ -94,10 +96,18 @@ struct MenuBarView: View {
         var live = false
     }
 
+    private var statusWhenNotReady: String {
+        switch model.phase {
+        case .loading: "Starting…"
+        case .keysUnavailable: "Can't read keys"
+        default: "Not set up"
+        }
+    }
+
     private var status: Status {
         guard model.phase == .ready else {
             return Status(symbol: "circle.dashed", tint: .secondary,
-                          text: model.phase == .loading ? "Starting…" : "Not set up")
+                          text: statusWhenNotReady)
         }
         if model.preferences.paused {
             return Status(symbol: "pause.circle.fill", tint: Color(red: 0.91, green: 0.69, blue: 0.29),
@@ -117,6 +127,20 @@ struct MenuBarView: View {
         case .offline:
             return Status(symbol: "icloud.slash.fill", tint: .secondary, text: "Offline" + host)
         }
+    }
+
+    private var keysUnavailable: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "key.slash")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(.secondary)
+            Text("Carom can't read its keys.")
+                .font(.callout)
+            Button("Details…") { show(.onboarding) }
+                .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 20)
     }
 
     private var notSetUp: some View {

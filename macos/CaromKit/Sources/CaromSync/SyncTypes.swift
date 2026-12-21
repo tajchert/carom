@@ -99,6 +99,20 @@ public enum SyncError: Error, Sendable, Equatable {
     case payloadTooLarge
     case rekeyFailed
     case store(String)
+    /// Keys may be stored but can't be used; see `StoredIdentityProblem`.
+    case storedIdentity(StoredIdentityProblem)
+}
+
+/// Why `load()` couldn't tell whether this device is set up. The keys are kept: retry `load()`,
+/// or `wipe()` once the user confirms. Setup and join refuse until then, so the stored identity
+/// (still a member on its Hub) is never overwritten.
+public enum StoredIdentityProblem: Sendable, Equatable {
+    /// The Keychain refused the read (access denied, locked keychain) or the item is corrupt.
+    case keysUnreadable
+    /// The keys are there but the sync state file can't be read.
+    case stateUnreadable
+    /// The keys are there but the sync state is missing or belongs to another identity.
+    case stateMissing
 }
 
 public enum SendOutcome: Sendable, Equatable {

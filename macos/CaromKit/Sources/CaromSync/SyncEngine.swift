@@ -70,13 +70,31 @@ public actor SyncEngine {
     public func setHandler(_ handler: (any SyncHandler)?) { self.handler = handler }
 
     /// Loads keys and state. Returns whether the device is set up. When state exists but the
-    /// keys are gone (reinstall, restore), the state is discarded and onboarding starts again.
+    /// keys are gone (no Keychain item: reinstall, restore), the state is discarded and onboarding
+    /// starts again. Keys that exist but can't be used (the Keychain refused the read, the state
+    /// is unreadable or missing) are never discarded here: this throws
+    /// `SyncError.storedIdentity`, and setup and join stay blocked until a retry succeeds or the
+    /// user confirms `wipe()`.
     @discardableResult
     public func load() throws -> Bool {
         let loadedSecrets: DeviceSecrets?
-        do { loadedSecrets = try vault.load() } catch { throw SyncError.store("\(error)") }
-        let loadedState = try stateStore.load()
-        if let loadedSecrets, var loadedState, loadedState.deviceId == loadedSecrets.identity.deviceId {
+        do { loadedSecrets = try vault.load() } catch {
+            log.error("keys unreadable")
+            throw SyncError.storedIdentity(.keysUnreadable)
+        }
+        let loadedState: SyncState?
+        do { loadedState = try stateStore.load() } catch {
+            log.error("state unreadable")
+            guard loadedSecrets == nil else { throw SyncError.storedIdentity(.stateUnreadable) }
+            secrets = nil
+            state = SyncState()
+            try stateStore.wipe()
+            return false
+        }
+        if let loadedSecrets {
+            guard var loadedState, loadedState.deviceId == loadedSecrets.identity.deviceId else {
+                throw SyncError.storedIdentity(.stateMissing)
+            }
             secrets = loadedSecrets
             loadedState.prune(now: clock())
             state = loadedState
@@ -89,6 +107,14 @@ public actor SyncEngine {
             if loadedState != nil { try stateStore.wipe() }
         }
         return isConfigured
+    }
+
+    /// Setup and join write a new identity: refuse while one is stored, readable or not.
+    private func requireNoStoredIdentity() throws {
+        guard !isConfigured else { throw SyncError.alreadyConfigured }
+        let stored: DeviceSecrets?
+        do { stored = try vault.load() } catch { throw SyncError.storedIdentity(.keysUnreadable) }
+        if stored != nil { throw SyncError.storedIdentity(.stateMissing) }
     }
 
     // MARK: - Read-only state
@@ -128,7 +154,7 @@ public actor SyncEngine {
     }
 
     public func setup(hubURL: String, setupToken: String) async throws {
-        guard !isConfigured else { throw SyncError.alreadyConfigured }
+        try requireNoStoredIdentity()
         guard QR.isValidHubURL(hubURL), let url = URL(string: hubURL) else { throw SyncError.invalidURI }
         let identity = DeviceIdentity.generate(random: random)
         let creds = try await hubFactory(url, nil).setup(setupToken: setupToken, signPub: identity.signPub,
@@ -141,6 +167,7 @@ public actor SyncEngine {
     }
 
     private func install(identity: DeviceIdentity, token: String, hubURL: String, keys: [GroupKey]) throws {
+        try requireNoStoredIdentity()
         let newSecrets = DeviceSecrets(identity: identity, token: token, groupKeys: keys)
         var newState = SyncState()
         newState.hubURL = hubURL
@@ -157,7 +184,7 @@ public actor SyncEngine {
     /// Scans a `carom://pair` URI and posts `POST /v1/pair/accept` (SPEC §8 step 2). Show the
     /// ticket's fingerprint, then call `completeJoin()`.
     public func beginJoin(uri: String) async throws -> JoinTicket {
-        guard !isConfigured else { throw SyncError.alreadyConfigured }
+        try requireNoStoredIdentity()
         guard case .pair(let hub, let pairId, let secret)? = QR.parse(uri), let url = URL(string: hub) else {
             throw SyncError.invalidURI
         }

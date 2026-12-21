@@ -247,6 +247,45 @@ struct AppModelTests {
         #expect(h.hotkey.handler == nil)
     }
 
+    @Test func unreadableKeysAreNotTreatedAsNotSetUp() async {
+        let h = Harness()
+        await h.sync.set(loadProblem: .keysUnreadable)
+        await h.start()
+        #expect(h.model.phase == .keysUnavailable(.keysUnreadable))
+        #expect(h.model.windowRequest?.window == .onboarding)
+        #expect(h.hotkey.handler == nil)
+        let link = URL(string: Self.setupLink)!
+        #expect(h.model.receive(link: link) == .ignored)
+        #expect(h.model.pendingLink == nil)
+
+        await h.model.retryLoadingKeys()
+        #expect(h.model.phase == .keysUnavailable(.keysUnreadable))
+        #expect(h.model.keysMessage == UserMessages.keysStillUnavailable)
+        #expect(await h.sync.wiped == false)
+
+        await h.sync.set(loadProblem: nil)
+        await h.model.retryLoadingKeys()
+        #expect(h.model.phase == .ready)
+        #expect(h.model.keysMessage == nil)
+        #expect(await h.sync.wiped == false)
+    }
+
+    @Test func resetAfterUnreadableKeysWipesAndStartsOnboarding() async {
+        let h = Harness()
+        await h.sync.set(loadProblem: .stateUnreadable)
+        await h.sync.set(wipeClearsProblem: false)
+        await h.start()
+        await h.model.resetUnreadableKeys()
+        #expect(h.model.phase == .keysUnavailable(.stateUnreadable))
+        #expect(h.model.keysMessage == UserMessages.keysResetFailed)
+
+        await h.sync.set(wipeClearsProblem: true)
+        await h.model.resetUnreadableKeys()
+        #expect(await h.sync.wiped)
+        #expect(h.model.phase == .onboarding)
+        #expect(h.model.deviceId == nil)
+    }
+
     @Test func resumesOnboardingWhenConnectedButNotFinished() async {
         let h = Harness(onboarded: false)
         await h.start()

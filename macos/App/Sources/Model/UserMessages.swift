@@ -14,6 +14,18 @@ enum UserMessages {
     static let queued = "You're offline. Carom will send it when the Hub is reachable."
     static let notURI = "That isn't a Carom code. Copy the whole carom:// link and try again."
     static let noQRInImage = "No Carom QR code was found in that image."
+    static let keysStillUnavailable = "Carom still can't read its keys. Make sure your Mac is unlocked and allow Carom access to its Keychain items."
+    static let keysResetFailed = "Carom couldn't remove its keys. Unlock your Mac and try again."
+    static func keysUnavailable(_ problem: StoredIdentityProblem) -> String {
+        switch problem {
+        case .keysUnreadable:
+            "Carom couldn't read this Mac's keys from the Keychain. This happens when access was denied after an update or the keychain is locked."
+        case .stateUnreadable:
+            "Carom found this Mac's keys but couldn't read its settings file."
+        case .stateMissing:
+            "Carom found keys from an earlier setup but not the settings that go with them."
+        }
+    }
     static let alreadyConnected = "Carom is already connected to a Hub."
     static let contentHiddenOnPhone = "Content hidden on your phone."
     static let loginItemFailed = "Couldn't change the login item. Check System Settings › General › Login Items."
@@ -72,6 +84,7 @@ enum UserMessages {
             case .payloadTooLarge: return textTooLarge
             case .rekeyFailed: return "Couldn't rotate the group key. Check your connection and try again."
             case .store: return "Carom couldn't save its keys in the Keychain."
+            case .storedIdentity: return "This Mac still has keys from an earlier setup. Try again or reset them first."
             }
         }
         if let e = error as? HubError {

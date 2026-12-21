@@ -80,7 +80,17 @@ actor FakeSync: SyncService {
     func set(candidate: Candidate?) { polledCandidate = candidate }
     func set(configured: Bool) { isConfigured = configured }
 
-    func load() async throws -> Bool { isConfigured }
+    /// When set, `load()` throws it, like `SyncEngine` with unreadable keys.
+    var loadProblem: StoredIdentityProblem?
+    /// Whether `wipe()` can remove the keys (a locked keychain can't).
+    var wipeClearsProblem = true
+    func set(loadProblem: StoredIdentityProblem?) { self.loadProblem = loadProblem }
+    func set(wipeClearsProblem: Bool) { self.wipeClearsProblem = wipeClearsProblem }
+
+    func load() async throws -> Bool {
+        if let loadProblem { throw SyncError.storedIdentity(loadProblem) }
+        return isConfigured
+    }
     func setSetting(_ key: String, _ value: JSON?) async { settings[key] = value }
     func setHandler(_ handler: (any SyncHandler)?) async {}
 
@@ -124,6 +134,7 @@ actor FakeSync: SyncService {
     func revoke(deviceId: String) async throws { revoked.append(deviceId) }
     func wipe() async {
         wiped = true
+        if wipeClearsProblem { loadProblem = nil }
         isConfigured = false
         deviceId = nil
         settings = [:]

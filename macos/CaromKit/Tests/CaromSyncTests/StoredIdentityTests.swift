@@ -1,0 +1,129 @@
+import CaromProtocol
+import CaromStore
+import Foundation
+import Testing
+import os
+
+@testable import CaromSync
+
+/// A Keychain that can refuse reads (the user clicked Deny, or the keychain is locked).
+final class RefusingSecretStore: SecretStore {
+    let inner = InMemorySecretStore()
+    private let refusing = OSAllocatedUnfairLock(initialState: false)
+
+    func refuse(_ on: Bool) { refusing.withLock { $0 = on } }
+
+    func read(_ key: String) throws(SecretStoreError) -> Data? {
+        if refusing.withLock({ $0 }) { throw .keychain(errSecAuthFailed) }
+        return inner.read(key)
+    }
+    func write(_ key: String, _ data: Data) throws(SecretStoreError) { inner.write(key, data) }
+    func delete(_ key: String) throws(SecretStoreError) { inner.delete(key) }
+    func deleteAll() throws(SecretStoreError) { inner.deleteAll() }
+}
+
+/// A state file that fails to decode.
+final class CorruptStateStore: StateStore {
+    private let corrupt = OSAllocatedUnfairLock(initialState: true)
+    let inner = InMemoryStateStore()
+    private let wipes = OSAllocatedUnfairLock(initialState: 0)
+    var wiped: Bool { wipes.withLock { $0 } > 0 }
+
+    func repair(_ state: SyncState?) {
+        corrupt.withLock { $0 = false }
+        if let state { inner.save(state) }
+    }
+    func load() throws -> SyncState? {
+        if corrupt.withLock({ $0 }) { throw CocoaError(.coderReadCorrupt) }
+        return inner.load()
+    }
+    func save(_ state: SyncState) throws { inner.save(state) }
+    func wipe() throws {
+        wipes.withLock { $0 += 1 }
+        inner.wipe()
+    }
+}
+
+@Suite("Stored identity that can't be read")
+struct StoredIdentityTests {
+    private func engine(_ secrets: any SecretStore, _ state: any StateStore, _ hub: FakeHub) -> SyncEngine {
+        SyncEngine(configuration: SyncConfiguration(deviceName: "Mac"), secrets: secrets, state: state,
+                   hub: hub.factory)
+    }
+
+    @Test("a refused Keychain read is not 'not paired': setup is blocked and nothing is overwritten")
+    func keychainRefused() async throws {
+        let hub = FakeHub()
+        let secrets = RefusingSecretStore()
+        let state = InMemoryStateStore()
+        let first = engine(secrets, state, hub)
+        try await first.setup(hubURL: hubURL, setupToken: hub.setupToken)
+        let original = try #require(secrets.inner.read(SecretVault.itemKey))
+
+        secrets.refuse(true)
+        let relaunched = engine(secrets, state, hub)
+        await #expect(throws: SyncError.storedIdentity(.keysUnreadable)) { try await relaunched.load() }
+        #expect(state.load() != nil)
+        await #expect(throws: SyncError.storedIdentity(.keysUnreadable)) {
+            try await relaunched.setup(hubURL: hubURL, setupToken: hub.setupToken)
+        }
+        await #expect(throws: SyncError.storedIdentity(.keysUnreadable)) {
+            _ = try await relaunched.beginJoin(uri: "carom://pair?hub=https%3A%2F%2Fhub.test&id=x&s=y")
+        }
+        #expect(secrets.inner.read(SecretVault.itemKey) == original)
+
+        // Retry after the user allows access.
+        secrets.refuse(false)
+        #expect(try await relaunched.load())
+        #expect(await relaunched.deviceId == (await first.deviceId))
+    }
+
+    @Test("a corrupt state file keeps the Keychain identity")
+    func corruptState() async throws {
+        let hub = FakeHub()
+        let secrets = InMemorySecretStore()
+        let good = InMemoryStateStore()
+        let first = engine(secrets, good, hub)
+        try await first.setup(hubURL: hubURL, setupToken: hub.setupToken)
+        let original = try #require(secrets.read(SecretVault.itemKey))
+
+        let corrupt = CorruptStateStore()
+        let relaunched = engine(secrets, corrupt, hub)
+        await #expect(throws: SyncError.storedIdentity(.stateUnreadable)) { try await relaunched.load() }
+        #expect(!corrupt.wiped)
+        await #expect(throws: SyncError.storedIdentity(.stateMissing)) {
+            try await relaunched.setup(hubURL: hubURL, setupToken: hub.setupToken)
+        }
+        #expect(secrets.read(SecretVault.itemKey) == original)
+
+        corrupt.repair(good.load())
+        #expect(try await relaunched.load())
+    }
+
+    @Test("keys without state are kept until the user resets")
+    func keysWithoutState() async throws {
+        let hub = FakeHub()
+        let secrets = InMemorySecretStore()
+        let state = InMemoryStateStore()
+        let first = engine(secrets, state, hub)
+        try await first.setup(hubURL: hubURL, setupToken: hub.setupToken)
+        state.wipe()
+
+        let relaunched = engine(secrets, state, hub)
+        await #expect(throws: SyncError.storedIdentity(.stateMissing)) { try await relaunched.load() }
+        #expect(secrets.read(SecretVault.itemKey) != nil)
+
+        // The explicit reset clears the way to a new setup.
+        await relaunched.wipe()
+        #expect(try await relaunched.load() == false)
+        #expect(secrets.keys.isEmpty)
+    }
+
+    @Test("a corrupt state file with no keys is discarded")
+    func corruptStateNoKeys() async throws {
+        let corrupt = CorruptStateStore()
+        let fresh = engine(InMemorySecretStore(), corrupt, FakeHub())
+        #expect(try await fresh.load() == false)
+        #expect(corrupt.wiped)
+    }
+}

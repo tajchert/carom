@@ -11,6 +11,9 @@ enum AppPhase: Equatable, Sendable {
     case loading
     case onboarding
     case ready
+    /// Keys may be stored but can't be read: Retry, or Reset after the user confirms. Setup and
+    /// join are blocked so the stored identity isn't overwritten.
+    case keysUnavailable(StoredIdentityProblem)
 }
 
 /// A parsed `carom://` link: the kind decides between setting up a Hub and joining devices.
@@ -138,6 +141,8 @@ final class AppModel {
     private(set) var activity = RecentActivity()
     private(set) var pairing: PairingState = .idle
     private(set) var statusMessage: String?
+    /// Why the last Retry or Reset on the "can't read your keys" screen didn't help.
+    private(set) var keysMessage: String?
     private(set) var pasteboardAccess: PasteboardAccess = .unknown
     private(set) var notificationsAllowed: Bool?
     private(set) var hotkeyAvailable = false
@@ -283,9 +288,7 @@ final class AppModel {
     /// Loads keys and state, then shows onboarding or starts syncing.
     func start() async {
         guard phase == .loading else { return }
-        do { _ = try await sync.load() } catch {
-            log.error("load failed")
-        }
+        let problem = await loadStored()
         await sync.setHandler(SyncBridge(model: self))
         presenter.onAction = { [weak self] action in
             guard let self else { return }
@@ -305,6 +308,30 @@ final class AppModel {
         pasteboardAccess = clipboard.accessBehavior
         notificationsAllowed = await presenter.authorizationState()
         trace("notifications allowed=\(notificationsAllowed.map { String($0) } ?? "undecided")")
+        if let problem {
+            phase = .keysUnavailable(problem)
+            request(.onboarding)
+        } else {
+            await enterLoadedPhase()
+        }
+        if let url = queuedLink {
+            queuedLink = nil
+            receive(link: url)
+        }
+    }
+
+    /// `sync.load()`; the problem when stored keys can't be used.
+    private func loadStored() async -> StoredIdentityProblem? {
+        do { _ = try await sync.load() } catch SyncError.storedIdentity(let problem) {
+            log.error("stored keys unavailable")
+            return problem
+        } catch {
+            log.error("load failed")
+        }
+        return nil
+    }
+
+    private func enterLoadedPhase() async {
         await reloadState(loadPreferences: true)
         if await sync.isConfigured, preferences.onboardingComplete {
             await goReady()
@@ -312,9 +339,32 @@ final class AppModel {
             phase = .onboarding
             request(.onboarding)
         }
-        if let url = queuedLink {
-            queuedLink = nil
-            receive(link: url)
+    }
+
+    /// "Try Again" after the Keychain refused (for example once the user chose Always Allow).
+    func retryLoadingKeys() async {
+        guard case .keysUnavailable = phase else { return }
+        if let problem = await loadStored() {
+            phase = .keysUnavailable(problem)
+            keysMessage = UserMessages.keysStillUnavailable
+        } else {
+            keysMessage = nil
+            await enterLoadedPhase()
+        }
+    }
+
+    /// Erases the stored keys and state after the user confirmed; this Mac then has to be set up
+    /// or paired again, and the old entry stays on the Hub until removed from another device.
+    func resetUnreadableKeys() async {
+        guard case .keysUnavailable = phase else { return }
+        await sync.wipe()
+        resetLocalState()
+        if let problem = await loadStored() {
+            phase = .keysUnavailable(problem)
+            keysMessage = UserMessages.keysResetFailed
+        } else {
+            keysMessage = nil
+            await enterLoadedPhase()
         }
     }
 
@@ -1062,6 +1112,10 @@ final class AppModel {
             return .ignored
         }
         guard let incoming = IncomingLink(uri: url.absoluteString) else { return .ignored }
+        if case .keysUnavailable = phase {
+            request(.onboarding)
+            return .ignored
+        }
         if phase == .ready || deviceId != nil { return .alreadyConnected }
         pendingLink = incoming
         request(.onboarding)

@@ -1,4 +1,5 @@
 import AppKit
+import CaromSync
 import SwiftUI
 
 /// First run: welcome → connect (setup or pairing code) → name → permissions → done (docs/CLIENTS.md).
@@ -31,19 +32,23 @@ struct OnboardingView: View {
     var body: some View {
         VStack(spacing: 0) {
             Group {
-                switch step {
-                case .welcome: WelcomeStep(step: $step)
-                case .connect: ConnectStep(step: $step)
-                case .hubHelp: HubHelpStep(step: $step)
-                case .confirm(let link): ConfirmStep(link: link, step: $step)
-                case .waitingForApproval(let fingerprint): WaitingStep(fingerprint: fingerprint, step: $step)
-                case .name: NameStep(step: $step)
-                case .permissions: PermissionsStep(step: $step)
-                case .done: DoneStep(close: { dismiss() }, addPhone: {
-                    dismiss()
-                    openWindow(id: AppWindow.addDevice.rawValue)
-                    AppEnvironment.activate()
-                })
+                if case .keysUnavailable(let problem) = model.phase {
+                    KeysUnavailableStep(problem: problem)
+                } else {
+                    switch step {
+                    case .welcome: WelcomeStep(step: $step)
+                    case .connect: ConnectStep(step: $step)
+                    case .hubHelp: HubHelpStep(step: $step)
+                    case .confirm(let link): ConfirmStep(link: link, step: $step)
+                    case .waitingForApproval(let fingerprint): WaitingStep(fingerprint: fingerprint, step: $step)
+                    case .name: NameStep(step: $step)
+                    case .permissions: PermissionsStep(step: $step)
+                    case .done: DoneStep(close: { dismiss() }, addPhone: {
+                        dismiss()
+                        openWindow(id: AppWindow.addDevice.rawValue)
+                        AppEnvironment.activate()
+                    })
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -67,6 +72,8 @@ struct OnboardingView: View {
             if phase == .ready, step == .welcome || step == .connect || step == .hubHelp {
                 step = .done
             }
+            // Keys readable again after "Try Again", but naming wasn't finished.
+            if phase == .onboarding, model.deviceId != nil, step == .welcome { step = .name }
         }
     }
 
@@ -109,6 +116,57 @@ private struct StepHeader: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: 420)
+    }
+}
+
+/// Stored keys that can't be read: never treated as "not set up" (that would overwrite them).
+private struct KeysUnavailableStep: View {
+    let problem: StoredIdentityProblem
+    @Environment(AppModel.self) private var model
+    @State private var working = false
+    @State private var confirmingReset = false
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            StepHeader(symbol: "key.slash", title: "Carom Can't Read Its Keys",
+                       subtitle: UserMessages.keysUnavailable(problem))
+            if let message = model.keysMessage {
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+            }
+            Spacer()
+            VStack(spacing: 12) {
+                Button {
+                    run { await model.retryLoadingKeys() }
+                } label: {
+                    Text("Try Again").frame(maxWidth: 260)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                Button("Reset This Mac…", role: .destructive) { confirmingReset = true }
+                    .buttonStyle(.link)
+                    .font(.callout)
+            }
+            .disabled(working)
+        }
+        .confirmationDialog("Reset this Mac?", isPresented: $confirmingReset) {
+            Button("Reset", role: .destructive) { run { await model.resetUnreadableKeys() } }
+        } message: {
+            Text("This erases this Mac's keys. You'll set it up or pair it again, and its old entry stays on your Hub until you remove it from another device.")
+        }
+    }
+
+    private func run(_ action: @escaping @MainActor () async -> Void) {
+        working = true
+        Task {
+            await action()
+            working = false
+        }
     }
 }
 
