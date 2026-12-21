@@ -100,14 +100,34 @@ actor FakeHub {
     }
 
     func setup(_ token: String, _ signPub: Data, _ kxPub: Data) throws(HubError) -> HubCredentials {
-        if claimed { throw fail(409, "conflict") }
-        guard token == setupToken else { throw fail(403, "forbidden") }
         let id = DeviceID.from(signPub: signPub)
+        if claimed {
+            // A repeat by the claiming device while it is still the only one gets a fresh token.
+            guard token == setupToken, devices.count == 1, let d = devices[id], d.signPub == B64.encode(signPub) else {
+                throw fail(409, "conflict")
+            }
+            let t = mint(id)
+            devices[id]?.token = t
+            return try deliverSetup(HubCredentials(deviceId: id, token: t))
+        }
+        guard token == setupToken else { throw fail(403, "forbidden") }
         let t = mint(id)
         devices[id] = Device(id: id, signPub: B64.encode(signPub), kxPub: B64.encode(kxPub), token: t, active: true,
                              createdAt: now)
         claimed = true
-        return HubCredentials(deviceId: id, token: t)
+        return try deliverSetup(HubCredentials(deviceId: id, token: t))
+    }
+
+    private var loseSetupResponses = 0
+    /// The next `count` setups take effect on the Hub but their response is lost.
+    func loseSetupResponses(_ count: Int) { loseSetupResponses = count }
+
+    private func deliverSetup(_ creds: HubCredentials) throws(HubError) -> HubCredentials {
+        guard loseSetupResponses == 0 else {
+            loseSetupResponses -= 1
+            throw .transport(.networkConnectionLost)
+        }
+        return creds
     }
 
     func putKeyring(_ token: String?, _ v: KeyringVersion) throws(HubError) {

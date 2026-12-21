@@ -63,6 +63,23 @@ public struct DeviceSecrets: Sendable, Equatable, Codable {
     }
 }
 
+/// An identity sent to `POST /v1/setup` whose answer hasn't arrived yet. Kept so a setup whose
+/// response was lost can be repeated with the same key: the Hub accepts that while the device is
+/// its only one, and refuses any other key once claimed.
+public struct PendingSetup: Sendable, Equatable, Codable {
+    public var hubURL: String
+    public var signSk: Data
+    public var kxSk: Data
+
+    public init(hubURL: String, identity: DeviceIdentity) {
+        self.hubURL = hubURL
+        signSk = identity.signSk
+        kxSk = identity.kxSk
+    }
+
+    public var identity: DeviceIdentity { DeviceIdentity(signSk: signSk, kxSk: kxSk) }
+}
+
 /// Typed access to `DeviceSecrets` in a `SecretStore`.
 public struct SecretVault: Sendable {
     public static let itemKey = "device-secrets.v1"
@@ -80,6 +97,21 @@ public struct SecretVault: Sendable {
         guard let data = try? JSONEncoder().encode(secrets) else { throw .corrupted }
         try store.write(Self.itemKey, data)
     }
+
+    public static let pendingSetupKey = "pending-setup.v1"
+
+    public func loadPendingSetup() throws(SecretStoreError) -> PendingSetup? {
+        guard let data = try store.read(Self.pendingSetupKey) else { return nil }
+        guard let pending = try? JSONDecoder().decode(PendingSetup.self, from: data) else { throw .corrupted }
+        return pending
+    }
+
+    public func savePendingSetup(_ pending: PendingSetup) throws(SecretStoreError) {
+        guard let data = try? JSONEncoder().encode(pending) else { throw .corrupted }
+        try store.write(Self.pendingSetupKey, data)
+    }
+
+    public func clearPendingSetup() throws(SecretStoreError) { try store.delete(Self.pendingSetupKey) }
 
     public func wipe() throws(SecretStoreError) { try store.deleteAll() }
 }

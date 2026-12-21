@@ -156,7 +156,7 @@ public actor SyncEngine {
     public func setup(hubURL: String, setupToken: String) async throws {
         try requireNoStoredIdentity()
         guard QR.isValidHubURL(hubURL), let url = URL(string: hubURL) else { throw SyncError.invalidURI }
-        let identity = DeviceIdentity.generate(random: random)
+        let identity = try pendingSetupIdentity(hubURL: hubURL)
         let creds = try await hubFactory(url, nil).setup(setupToken: setupToken, signPub: identity.signPub,
                                                           kxPub: identity.kxPub)
         guard creds.deviceId == identity.deviceId else { throw SyncError.credentialsMismatch }
@@ -164,6 +164,19 @@ public actor SyncEngine {
                     keys: [GroupKey(kv: 1, key: random(Carom.keyLength))])
         try await publishRecord()
         try await refreshDirectory()
+    }
+
+    /// The identity for a setup of `hubURL`: the one a previous attempt sent there (its answer
+    /// may have been lost after the Hub was claimed), or a new one, stored before it is sent.
+    private func pendingSetupIdentity(hubURL: String) throws -> DeviceIdentity {
+        do {
+            if let pending = try vault.loadPendingSetup(), pending.hubURL == hubURL { return pending.identity }
+            let identity = DeviceIdentity.generate(random: random)
+            try vault.savePendingSetup(PendingSetup(hubURL: hubURL, identity: identity))
+            return identity
+        } catch {
+            throw SyncError.store("\(error)")
+        }
     }
 
     private func install(identity: DeviceIdentity, token: String, hubURL: String, keys: [GroupKey]) throws {
@@ -174,6 +187,7 @@ public actor SyncEngine {
         newState.deviceId = identity.deviceId
         newState.deviceName = config.deviceName
         do { try vault.save(newSecrets) } catch { throw SyncError.store("\(error)") }
+        do { try vault.clearPendingSetup() } catch { log.error("pending setup not cleared") }
         secrets = newSecrets
         state = newState
         persist()
