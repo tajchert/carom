@@ -128,6 +128,7 @@ struct ActionFlowTests {
         let (_, _, phone) = try await pairedDevices()
         _ = try await phone.engine.send(MediaState(session: "s1", app: .init(id: "a", name: "A"), state: "paused",
                                                    controls: []))
+        await phone.engine.flushState()
         let saved = try #require(phone.state.load())
         let ref = try #require(saved.sent.values.first)
         #expect(ref.type == "media.state@1" && ref.session == "s1" && ref.key == nil)

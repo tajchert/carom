@@ -288,6 +288,7 @@ struct SyncEngineTests {
         let phone = await TestDevice.make("Pixel", kind: .phone, hub: hub)
         try await mac.engine.setup(hubURL: hubURL, setupToken: hub.setupToken)
         try await pair(phone, via: mac)
+        await mac.engine.flushState()
 
         let reopened = SyncEngine(configuration: SyncConfiguration(deviceName: "Mac"), secrets: mac.secrets,
                                   state: mac.state, hub: hub.factory)

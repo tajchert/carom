@@ -36,6 +36,7 @@ final class InertSyncService: SyncService {
         (nil, .noRecipients)
     }
     func flushOutbox() async -> [SendOutcome] { [] }
+    func flushState() async {}
     func openRealtime() async -> HubSocket? { nil }
     func stopRealtime() async {}
     func realtimeStates() -> AsyncStream<RealtimeState> { AsyncStream { $0.yield(.offline) } }

@@ -131,6 +131,7 @@ struct SpecRulesTests {
 
         // The phone's directory no longer lists the laptop (for example after a restart that
         // reloaded a directory refreshed in between); only the cache still has its sign_pub.
+        await phone.engine.flushState()
         var saved = try #require(phone.state.load())
         saved.directory[laptopId] = nil
         #expect(saved.signPubCache[laptopId] != nil)

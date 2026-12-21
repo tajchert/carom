@@ -21,6 +21,9 @@ public struct SyncConfiguration: Sendable {
     public var retryBaseMs = 1_000
     public var retryMaxMs = 60_000
     public var fetchLimit = 100
+    /// State changes are written this long after the first unsaved change. Acks, sends and
+    /// `flushState()` write at once. Zero writes every change at once.
+    public var persistDelay: Duration = .seconds(1)
 
     public init(deviceName: String) { self.deviceName = deviceName }
 }

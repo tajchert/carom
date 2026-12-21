@@ -38,6 +38,35 @@ public actor SyncEngine {
     private var socket: HubSocket?
     private var socketTask: Task<Void, Never>?
     private let realtime = RealtimeStateBroadcaster()
+    private var stateDirty = false
+    private var persistTask: Task<Void, Never>?
+    private var persistGeneration = 0
+    /// The receiver's view of `state.seen` and `state.sent`, kept between messages so each
+    /// message does not copy them. Nil means rebuild from `state`.
+    private var receiveLookups: ReceiveLookups?
+
+    private struct ReceiveLookups {
+        var seen: Set<String>
+        var recipients: [String: [String]]
+        var keys: [String: String]
+        var types: [String: String]
+        var sessions: [String: String]
+
+        init(_ state: SyncState) {
+            seen = Set(state.seen.keys)
+            recipients = state.sent.mapValues(\.peers)
+            keys = state.sent.compactMapValues(\.key)
+            types = state.sent.compactMapValues(\.type)
+            sessions = state.sent.compactMapValues(\.session)
+        }
+
+        mutating func noteSent(_ msgId: String, _ ref: MessageRef) {
+            recipients[msgId] = ref.peers
+            keys[msgId] = ref.key
+            types[msgId] = ref.type
+            sessions[msgId] = ref.session
+        }
+    }
 
     private struct Offer {
         let secret: Data
@@ -87,7 +116,7 @@ public actor SyncEngine {
             log.error("state unreadable")
             guard loadedSecrets == nil else { throw SyncError.storedIdentity(.stateUnreadable) }
             secrets = nil
-            state = SyncState()
+            replaceState(SyncState())
             try stateStore.wipe()
             return false
         }
@@ -97,13 +126,13 @@ public actor SyncEngine {
             }
             secrets = loadedSecrets
             loadedState.prune(now: clock())
-            state = loadedState
+            replaceState(loadedState)
             if let last = state.lastMsgId { generator.resume(after: last) }
             secrets?.pruneKeys(now: clock())
             mergeV2ReceiveDefaults()
         } else {
             secrets = nil
-            state = SyncState()
+            replaceState(SyncState())
             if loadedState != nil { try stateStore.wipe() }
         }
         return isConfigured
@@ -189,8 +218,8 @@ public actor SyncEngine {
         do { try vault.save(newSecrets) } catch { throw SyncError.store("\(error)") }
         do { try vault.clearPendingSetup() } catch { log.error("pending setup not cleared") }
         secrets = newSecrets
-        state = newState
-        persist()
+        replaceState(newState)
+        persistImmediately()
     }
 
     // MARK: - Onboarding: joining through an existing member
@@ -440,7 +469,7 @@ public actor SyncEngine {
         s.pruneKeys(now: clock())
         do { try vault.save(s) } catch { throw SyncError.store("\(error)") }
         secrets = s
-        persist()
+        persistImmediately()
         // SPEC §5.5 step 4: republish our record under K'.
         try await publishRecord()
         for o in applied { await emit(.keyRotated(kv: o.kv)) }
@@ -660,7 +689,8 @@ public actor SyncEngine {
         state.outbox.append(OutboxItem(envelope: envelope, createdAt: now, nextAttemptAt: now,
                                        notificationKey: (body as? NotificationPosted)?.key,
                                        messageType: B.type.rawValue, mediaSession: (body as? MediaState)?.session))
-        persist()
+        // The queued message and the msg_id counter are durable before the post.
+        persistImmediately()
         return (msgId, await deliver(msgId: msgId))
     }
 
@@ -668,7 +698,7 @@ public actor SyncEngine {
     @discardableResult
     public func flushOutbox() async -> [SendOutcome] {
         let now = clock()
-        state.prune(now: now)
+        prune(now: now)
         let due = state.outbox.filter { $0.nextAttemptAt <= now }.sorted { $0.createdAt < $1.createdAt }
         var outcomes: [SendOutcome] = []
         for item in due {
@@ -689,10 +719,10 @@ public actor SyncEngine {
             do {
                 let result = try await hub.postMessage(item.envelope)
                 removeFromOutbox(msgId)
-                state.sent[msgId] = MessageRef(peers: item.envelope.to,
-                                               expiresAt: item.expiresAt + Carom.Limits.clockSkewMs,
-                                               key: item.notificationKey, type: item.messageType,
-                                               session: item.mediaSession)
+                let ref = MessageRef(peers: item.envelope.to, expiresAt: item.expiresAt + Carom.Limits.clockSkewMs,
+                                     key: item.notificationKey, type: item.messageType, session: item.mediaSession)
+                state.sent[msgId] = ref
+                receiveLookups?.noteSent(msgId, ref)
                 persist()
                 if result.superseded { return .superseded }
                 return .sent(seq: result.seq ?? 0, duplicate: result.duplicate)
@@ -777,6 +807,8 @@ public actor SyncEngine {
             }
             guard let last = page.messages.map(\.seq).max() else { break }
             await process(page.messages)
+            // The seen ids and the rest of the page's effects are durable before the Hub forgets it.
+            guard persistNow() else { throw SyncError.store("state save failed") }
             try await hub.ack(upTo: last)
             total += page.messages.count
             if !page.more { break }
@@ -801,12 +833,17 @@ public actor SyncEngine {
     private func receive(_ envelope: JSON) async {
         guard let s = secrets, let selfId = state.deviceId else { return }
         let now = clock()
-        let context = ReceiveContext(
-            selfId: selfId, directory: trustedSignPubs(), keys: s.keysByVersion, now: now, seen: Set(state.seen.keys),
+        // Taken out of the property so the insert below does not copy the set.
+        var lookups = receiveLookups ?? ReceiveLookups(state)
+        receiveLookups = nil
+        let outcome = Receiver.receive(envelope, context: ReceiveContext(
+            selfId: selfId, directory: trustedSignPubs(), keys: s.keysByVersion, now: now, seen: lookups.seen,
             knownTypes: Set(config.caps), lastClipboardTs: state.lastClipboardTs,
-            originalRecipients: state.sent.mapValues(\.peers), originalKeys: state.sent.compactMapValues(\.key),
-            originalTypes: state.sent.compactMapValues(\.type), originalSessions: state.sent.compactMapValues(\.session))
-        switch Receiver.receive(envelope, context: context) {
+            originalRecipients: lookups.recipients, originalKeys: lookups.keys, originalTypes: lookups.types,
+            originalSessions: lookups.sessions))
+        if case .success(let r) = outcome { lookups.seen.insert(r.envelope.msgId) }
+        receiveLookups = lookups
+        switch outcome {
         case .success(let r):
             state.seen[r.envelope.msgId] = now + Carom.Limits.seenRetentionMs
             state.received[r.envelope.msgId] = MessageRef(
@@ -866,6 +903,7 @@ public actor SyncEngine {
     }
 
     public func stopRealtime() async {
+        persistNow()
         realtime.stopped()
         socketTask?.cancel()
         socketTask = nil
@@ -882,6 +920,9 @@ public actor SyncEngine {
             await flushOutbox()
         case .frame(.msg(let seq, let envelope)):
             await process([InboundMessage(seq: seq, envelope: envelope)])
+            // Flush before the ack: the Hub deletes what we ack, and only the saved seen ids
+            // stop a redelivery from being handled twice. A failed write leaves it unacked.
+            guard persistNow() else { return }
             if let socket, await socket.sendAck(upTo: seq) { return }
             try? await requireHub().ack(upTo: seq)
         case .frame(.dir):
@@ -957,7 +998,7 @@ public actor SyncEngine {
             secrets = updated
             state.rekeyMembers[newKv] = DeviceID.sorted(members.map(\.id))
             state.rekeyBy[newKv] = selfId
-            persist()
+            persistImmediately()
             try await publishRecord()
             await emit(.keyRotated(kv: newKv))
             return
@@ -981,10 +1022,12 @@ public actor SyncEngine {
         socketTask?.cancel()
         socketTask = nil
         if let ws { await ws.stop() }
+        cancelPendingPersist()
+        stateDirty = false
         try? vault.wipe()
         try? stateStore.wipe()
         secrets = nil
-        state = SyncState()
+        replaceState(SyncState())
         offers = [:]
         pendingJoin = nil
         echo = EchoSuppressor()
@@ -999,8 +1042,68 @@ public actor SyncEngine {
         return hubFactory(url, token)
     }
 
+    /// Writes any unsaved state now. Call before quitting and before the Mac sleeps.
+    public func flushState() {
+        persistNow()
+    }
+
+    /// Marks the state changed and writes it after `persistDelay`, coalescing changes in between.
     private func persist() {
-        do { try stateStore.save(state) } catch { log.error("state save failed") }
+        stateDirty = true
+        guard config.persistDelay > .zero else {
+            persistNow()
+            return
+        }
+        guard persistTask == nil else { return }
+        let generation = persistGeneration
+        let delay = config.persistDelay
+        persistTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            await self?.persistAfterDelay(generation)
+        }
+    }
+
+    /// For changes that go with a Keychain write or a post: written before going on.
+    private func persistImmediately() {
+        stateDirty = true
+        persistNow()
+    }
+
+    private func persistAfterDelay(_ generation: Int) {
+        guard generation == persistGeneration else { return }
+        persistNow()
+    }
+
+    /// Writes unsaved state at once. Returns false when the write failed (the state stays unsaved).
+    @discardableResult
+    private func persistNow() -> Bool {
+        cancelPendingPersist()
+        guard stateDirty else { return true }
+        do {
+            try stateStore.save(state)
+            stateDirty = false
+            return true
+        } catch {
+            log.error("state save failed")
+            return false
+        }
+    }
+
+    private func cancelPendingPersist() {
+        persistTask?.cancel()
+        persistTask = nil
+        persistGeneration += 1
+    }
+
+    private func replaceState(_ new: SyncState) {
+        state = new
+        receiveLookups = nil
+    }
+
+    private func prune(now: Int) {
+        let counts = (state.seen.count, state.sent.count)
+        state.prune(now: now)
+        if counts != (state.seen.count, state.sent.count) { receiveLookups = nil }
     }
 
     private func noteAuthFailure(_ error: HubError) async {

@@ -35,10 +35,12 @@ struct UpgradeTests {
         #expect(rules[MessageType.notificationActionResult.rawValue] == .everyone)
         #expect(rules[MessageType.notificationPosted.rawValue] == nil)
         #expect(rules[MessageType.clipboardSet.rawValue] == .everyone)
+        await engine.flushState()
         #expect(mac.state.load()?.receiveV2Merged == true)
 
         // The user removes media.state afterwards; the next launch does not bring it back.
         try await engine.setReceiveRule(nil, for: .mediaState)
+        await engine.flushState()
         let again = SyncEngine(configuration: SyncConfiguration(deviceName: "Mac"), secrets: mac.secrets,
                                state: mac.state, hub: FakeHub().factory)
         #expect(try await again.load())

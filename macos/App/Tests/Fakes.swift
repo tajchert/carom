@@ -123,6 +123,8 @@ actor FakeSync: SyncService {
     }
 
     func flushOutbox() async -> [SendOutcome] { [] }
+    var flushStateCalls = 0
+    func flushState() async { flushStateCalls += 1 }
     func openRealtime() async -> HubSocket? { nil }
     nonisolated let realtime = AsyncStream.makeStream(of: RealtimeState.self)
     nonisolated func realtimeStates() -> AsyncStream<RealtimeState> { realtime.stream }

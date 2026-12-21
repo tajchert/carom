@@ -74,6 +74,21 @@ final class LinkDelegate: NSObject, NSApplicationDelegate {
         AppEnvironment.activate()
         if model.receive(link: url) == .alreadyConnected { AppEnvironment.showAlreadyConnected() }
     }
+
+    /// Lets the engine write its debounced state before the process exits (at most 2 seconds).
+    @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model = Self.model else { return .terminateNow }
+        Task { @MainActor in
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await model.prepareToQuit() }
+                group.addTask { try? await Task.sleep(for: .seconds(2)) }
+                await group.next()
+                group.cancelAll()
+            }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
 }
 
 enum AppEnvironment {

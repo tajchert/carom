@@ -286,6 +286,16 @@ struct AppModelTests {
         #expect(h.model.deviceId == nil)
     }
 
+    @Test func sleepAndQuitWriteTheEngineState() async {
+        let h = Harness()
+        await h.start()
+        await h.model.prepareToQuit()
+        #expect(await h.sync.flushStateCalls == 1)
+        h.model.systemWillSleep()
+        await settle()
+        #expect(await h.sync.flushStateCalls == 2)
+    }
+
     @Test func resumesOnboardingWhenConnectedButNotFinished() async {
         let h = Harness(onboarded: false)
         await h.start()

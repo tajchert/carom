@@ -53,6 +53,8 @@ protocol SyncService: AnyObject, Sendable {
     func sendReturningMsgId<B: MessageBody>(_ body: B, replyTo: String?, only: Set<String>?) async throws
         -> (msgId: String?, outcome: SendOutcome)
     @discardableResult func flushOutbox() async -> [SendOutcome]
+    /// Writes state changes that are waiting for the debounce, before quitting or sleeping.
+    func flushState() async
 
     /// Starts the engine's WebSocket; the app forwards sleep, wake and network changes to it.
     func openRealtime() async -> HubSocket?

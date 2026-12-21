@@ -505,6 +505,8 @@ final class AppModel {
     }
 
     func systemWillSleep() {
+        let sync = self.sync
+        Task { await sync.flushState() }
         guard phase == .ready, connection != .stopped else { return }
         connection = .asleep
         unreachableTask?.cancel()
@@ -1062,6 +1064,11 @@ final class AppModel {
         watcherRunning = false
         if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
         terminationObserver = nil
+    }
+
+    /// Called before the app quits: writes state the engine has not saved yet.
+    func prepareToQuit() async {
+        await sync.flushState()
     }
 
     /// After a 401: erase this Mac's keys and start onboarding again.
