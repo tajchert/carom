@@ -12,6 +12,8 @@ export type DeviceRow = {
   last_seen: number;
   cursor: number;
   record: string | null;
+  /** Live messages above cursor addressed to this device, kept by store/messages.ts. */
+  pending: number;
 };
 
 export const LAST_SEEN_INTERVAL_MS = 10 * 60 * 1000;
@@ -70,10 +72,6 @@ export function touchLastSeen(sql: SqlStorage, device: DeviceRow, now: number): 
 
 export function setRecord(sql: SqlStorage, id: string, record: string): void {
   sql.exec("UPDATE devices SET record = ? WHERE id = ?", record, id);
-}
-
-export function setCursor(sql: SqlStorage, id: string, cursor: number): void {
-  sql.exec("UPDATE devices SET cursor = ? WHERE id = ?", cursor, id);
 }
 
 export function setTokenHash(sql: SqlStorage, id: string, tokenHash: string): void {

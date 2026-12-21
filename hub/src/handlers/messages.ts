@@ -6,14 +6,17 @@ import { HttpError, badRequest } from "../errors";
 import { parseEnvelope, verifyEnvelope } from "../envelope";
 import { backlogOf, hasLiveSocket, messageFrame, safeSend, sendMessageFrame, setBacklog } from "../sockets";
 import { deleteBlobsOfMessage } from "../store/blobs";
-import { activeDeviceIds, setCursor, type DeviceRow } from "../store/devices";
+import { activeDeviceIds, type DeviceRow } from "../store/devices";
 import {
+  advanceCursor,
   findByCollapse,
   findByMsgId,
   highestSeq,
   insertMessage,
   replaceMessage,
   pendingCount,
+  pendingCounters,
+  pendingRecipientsOf,
   tombstoneDelivered,
   unackedFor,
 } from "../store/messages";
@@ -76,7 +79,14 @@ export const post: Handler = async (call) => {
     return ok({ seq: null, duplicate: false, superseded: true, online: onlineOf(hub, env.to) });
   }
 
-  const full = env.to.filter((id) => pendingCount(hub.sql, id, now, MAX_PENDING, stored?.seq ?? 0) >= MAX_PENDING);
+  // The counters are an upper bound (they still include expired rows), so only a full one is recounted.
+  const counters = pendingCounters(hub.sql, env.to);
+  const replaced = stored ? pendingRecipientsOf(hub.sql, stored.seq) : new Set<string>();
+  const full = env.to.filter(
+    (id) =>
+      (counters.get(id) ?? 0) - (replaced.has(id) ? 1 : 0) >= MAX_PENDING &&
+      pendingCount(hub.sql, id, now, MAX_PENDING, stored?.seq ?? 0) >= MAX_PENDING,
+  );
   if (full.length > 0) throw new HttpError("rate_limited", `recipients may have at most ${MAX_PENDING} pending messages`, { full });
 
   const message = {
@@ -146,7 +156,7 @@ export function applyAck(hub: Pick<HubRuntime, "sql" | "ctx">, device: DeviceRow
   // Never move a cursor past the highest seq issued, so later seqs are never skipped.
   const target = Math.min(upTo, highestSeq(sql));
   if (target > device.cursor) {
-    setCursor(sql, device.id, target);
+    advanceCursor(sql, device.id, device.cursor, target);
     tombstoneDelivered(sql, now, device.cursor, target);
   }
   const cursor = Math.max(target, device.cursor);

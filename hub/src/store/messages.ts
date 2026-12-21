@@ -1,7 +1,9 @@
 // Queued envelopes. One row per message; recipients are a JSON array and delivery state is
 // each device's cumulative ack cursor, so a send costs the same row writes regardless of fan-out.
 // Once every recipient has acknowledged a message, its row becomes a tombstone (envelope NULL)
-// that only answers duplicate and superseded checks until expires_at.
+// that only answers duplicate and superseded checks until expires_at. devices.pending counts,
+// per device, the live rows above its cursor that name it, so a post never counts the queue;
+// every function here that adds, replaces, acknowledges or deletes a live row keeps it in step.
 
 import { getMeta, setMeta } from "./meta";
 
@@ -28,6 +30,7 @@ export function highestSeq(sql: SqlStorage): number {
 
 export function insertMessage(sql: SqlStorage, m: NewMessage): number {
   const seq = highestSeq(sql) + 1;
+  sql.exec("UPDATE devices SET pending = pending + 1 WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(m.recipients));
   sql.exec(
     "INSERT INTO messages (seq, sender, msg_id, collapse, recipients, envelope, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     seq,
@@ -39,6 +42,49 @@ export function insertMessage(sql: SqlStorage, m: NewMessage): number {
     m.expiresAt,
   );
   return seq;
+}
+
+function addPending(sql: SqlStorage, id: string, delta: number): void {
+  sql.exec("UPDATE devices SET pending = pending + ? WHERE id = ?", delta, id);
+}
+
+/** The devices whose devices.pending counts the message at `seq`. */
+export function pendingRecipientsOf(sql: SqlStorage, seq: number): Set<string> {
+  const rows = sql
+    .exec<{ id: string }>(
+      `SELECT d.id FROM messages m, json_each(m.recipients) r JOIN devices d ON d.id = r.value
+       WHERE m.seq = ? AND m.envelope IS NOT NULL AND d.cursor < m.seq`,
+      seq,
+    )
+    .toArray();
+  return new Set(rows.map((r) => r.id));
+}
+
+/** Each device's devices.pending, the upper bound pendingCount refines. */
+export function pendingCounters(sql: SqlStorage, ids: readonly string[]): Map<string, number> {
+  const rows = sql
+    .exec<{ id: string; pending: number }>("SELECT id, pending FROM devices WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(ids))
+    .toArray();
+  return new Map(rows.map((r) => [r.id, r.pending]));
+}
+
+/**
+ * Moves a device's cumulative cursor from `from` up to `to`, and takes the live messages in
+ * between that name it off its pending count, in one row write.
+ */
+export function advanceCursor(sql: SqlStorage, deviceId: string, from: number, to: number): void {
+  sql.exec(
+    `UPDATE devices SET cursor = ?, pending = pending - (
+       SELECT COUNT(*) FROM messages NOT INDEXED
+       WHERE seq > ? AND seq <= ? AND envelope IS NOT NULL
+         AND EXISTS (SELECT 1 FROM json_each(messages.recipients) WHERE value = ?))
+     WHERE id = ?`,
+    to,
+    from,
+    to,
+    deviceId,
+    deviceId,
+  );
 }
 
 /** Also finds tombstones, so a retry after delivery is still a duplicate. */
@@ -62,6 +108,10 @@ export function findByCollapse(sql: SqlStorage, sender: string, collapse: string
  */
 export function replaceMessage(sql: SqlStorage, oldSeq: number, m: NewMessage): number {
   const seq = highestSeq(sql) + 1;
+  const before = pendingRecipientsOf(sql, oldSeq);
+  const after = new Set(m.recipients);
+  for (const id of after) if (!before.has(id)) addPending(sql, id, 1);
+  for (const id of before) if (!after.has(id)) addPending(sql, id, -1);
   sql.exec(
     "UPDATE messages SET seq = ?, msg_id = ?, recipients = ?, envelope = ?, expires_at = ? WHERE seq = ?",
     seq,
@@ -93,7 +143,8 @@ export function unackedFor(sql: SqlStorage, deviceId: string, after: number, now
 
 /**
  * How many messages `deviceId` has pending, counting no further than `cap`. `exceptSeq` is left
- * out (a message about to be replaced by collapse).
+ * out (a message about to be replaced by collapse). Unlike devices.pending it skips expired rows
+ * the alarm has not deleted yet, so a post reads it only when the counter says the queue is full.
  */
 export function pendingCount(sql: SqlStorage, deviceId: string, now: number, cap: number, exceptSeq: number): number {
   return sql
@@ -134,6 +185,13 @@ export function tombstoneDelivered(sql: SqlStorage, now: number, fromExclusive: 
 export function purgeExpired(sql: SqlStorage, now: number): void {
   const newest = sql.exec<{ seq: number; expires_at: number }>("SELECT seq, expires_at FROM messages ORDER BY seq DESC LIMIT 1").toArray()[0];
   if (newest && newest.expires_at <= now && newest.seq > Number(getMeta(sql, "last_seq") ?? 0)) setMeta(sql, "last_seq", String(newest.seq));
+  sql.exec(
+    `UPDATE devices SET pending = pending - expired.n FROM (
+       SELECT d.id, COUNT(*) AS n FROM messages m, json_each(m.recipients) r JOIN devices d ON d.id = r.value
+       WHERE m.expires_at <= ? AND m.envelope IS NOT NULL AND m.seq > d.cursor GROUP BY d.id) AS expired
+     WHERE devices.id = expired.id`,
+    now,
+  );
   sql.exec("DELETE FROM messages WHERE expires_at <= ?", now);
 }
 

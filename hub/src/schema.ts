@@ -105,6 +105,14 @@ const MIGRATIONS: readonly string[] = [
   `
   DROP INDEX IF EXISTS messages_live;
   `,
+  // v7: a per-device count of pending messages, so a post never counts a recipient's queue.
+  `
+  ALTER TABLE devices ADD COLUMN pending INTEGER NOT NULL DEFAULT 0;
+  UPDATE devices SET pending = (
+    SELECT COUNT(*) FROM messages
+    WHERE envelope IS NOT NULL AND seq > devices.cursor
+      AND EXISTS (SELECT 1 FROM json_each(messages.recipients) WHERE value = devices.id));
+  `,
 ];
 
 /** Tables wiped when SETUP_TOKEN changes (everything except meta.schema_version). */

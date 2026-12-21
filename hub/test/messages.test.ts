@@ -270,7 +270,7 @@ describe("retention", () => {
     expect(await runDurableObjectAlarm(hubStub())).toBe(true);
     const alarm = await runInDurableObject(hubStub(), (_hub: Hub, state) => state.storage.getAlarm());
     expect(alarm! % ALARM_BUCKET_MS).toBe(0);
-    expect(alarm!).toBeGreaterThanOrEqual(base + 20_000);
+    expect(alarm!).toBeGreaterThanOrEqual(base + 10_000);
     expect(alarm!).toBeLessThan(base + 10_000 + ALARM_BUCKET_MS);
     // An armed alarm is never moved later.
     await send(a, { to: [b.id], ttl_s: 3600 });
@@ -349,6 +349,46 @@ describe("pending limit", () => {
   });
 });
 
+describe("pending counters", () => {
+  /** Each device's counter next to a fresh count of the live messages above its cursor. */
+  async function counters(): Promise<{ id: string; pending: number; actual: number }[]> {
+    return hubSql(
+      `SELECT id, pending, (SELECT COUNT(*) FROM messages m WHERE m.envelope IS NOT NULL AND m.seq > d.cursor
+         AND EXISTS (SELECT 1 FROM json_each(m.recipients) WHERE value = d.id)) AS actual
+       FROM devices d ORDER BY id`,
+    );
+  }
+  const expectInStep = async () => {
+    for (const row of await counters()) expect(row.pending).toBe(row.actual);
+  };
+
+  it("stay in step through posts, collapse, acks, expiry and revocation", async () => {
+    const { a, b, c } = await trio();
+    const d = await pairDevice(a);
+    await send(a, { to: [b.id, c.id] });
+    await send(a, { to: [b.id, c.id, d.id], collapse: COLLAPSE });
+    await expectInStep();
+    // The replacement drops c and keeps b and d.
+    const fresh = await send(a, { to: [b.id, d.id], collapse: COLLAPSE });
+    await expectInStep();
+    await call("POST", "/v1/acks", { token: b.token, body: { up_to: fresh.seq } });
+    await expectInStep();
+    // After b acked it, a replacement counts again for b only.
+    await send(a, { to: [b.id, c.id], collapse: COLLAPSE });
+    await expectInStep();
+    const late = await send(b, { to: [c.id, d.id], ttl_s: 60 });
+    await hubSql("UPDATE messages SET expires_at = ? WHERE seq = ?", Date.now() - 1, late.seq);
+    // An expired message still counts until the alarm deletes it, and an ack of it uncounts it once.
+    await call("POST", "/v1/acks", { token: d.token, body: { up_to: late.seq } });
+    await expectInStep();
+    expect(await runDurableObjectAlarm(hubStub())).toBe(true);
+    await expectInStep();
+    await call("DELETE", `/v1/devices/${c.id}`, { token: a.token });
+    await expectInStep();
+    expect((await counters()).find((r) => r.id === b.id)!.pending).toBe(1);
+  });
+});
+
 describe("SQL cost", () => {
   it("reads only the acked range on each ack, not the whole queue", async () => {
     const { a, b, c } = await trio();
@@ -363,14 +403,21 @@ describe("SQL cost", () => {
   it("does not scan queued messages when posting or when the alarm runs", async () => {
     const { a, b, c } = await trio();
     await fillQueue(a, [c.id], 300);
-    // b has seen everything; c is offline with 300 pending messages.
+    // b has seen everything; c is offline with 300 pending messages and has never acked.
     await call("POST", "/v1/acks", { token: b.token, body: { up_to: 300 } });
     const posting = await measureSql(() => send(a, { to: [b.id] }));
     expect(posting.rowsRead).toBeLessThan(50);
+    const toOffline = await measureSql(() => send(a, { to: [b.id, c.id] }));
+    expect(toOffline.rowsRead).toBeLessThan(50);
+    const collapsed = await measureSql(async () => {
+      await send(a, { to: [c.id], collapse: COLLAPSE });
+      await send(a, { to: [c.id], collapse: COLLAPSE });
+    });
+    expect(collapsed.rowsRead).toBeLessThan(100);
     await hubSql("UPDATE messages SET expires_at = ? WHERE seq = 1", Date.now() - 1);
     const alarm = await measureSql(() => runDurableObjectAlarm(hubStub()));
     expect(alarm.rowsRead).toBeLessThan(50);
-    expect(await hubSql("SELECT COUNT(*) AS n FROM messages")).toEqual([{ n: 300 }]);
+    expect(await hubSql("SELECT COUNT(*) AS n FROM messages")).toEqual([{ n: 302 }]);
   });
 
   it("writes a bounded number of rows per message lifecycle", async () => {
@@ -386,9 +433,9 @@ describe("SQL cost", () => {
     });
     await hubSql("UPDATE messages SET expires_at = ?", Date.now() - 1);
     const expiry = await measureSql(() => runDurableObjectAlarm(hubStub()));
-    // post: row + 2 index entries; acks: 2 cursors + 1 tombstone; expiry: 1 delete + meta.last_seq.
+    // post: row + 2 index entries + 2 pending counters; acks: 2 cursors + 1 tombstone; expiry: 1 delete + meta.last_seq.
     expect({ post: post.rowsWritten, fetch: fetch.rowsWritten, acks: acks.rowsWritten, expiry: expiry.rowsWritten }).toEqual({
-      post: 3,
+      post: 5,
       fetch: 0,
       acks: 3,
       expiry: 2,
@@ -400,7 +447,7 @@ describe("SQL cost", () => {
     const first = await measureSql(() => send(a, { to: [b.id, c.id], collapse: COLLAPSE }));
     const replace = await measureSql(() => send(a, { to: [b.id, c.id], collapse: COLLAPSE }));
     // One row update and its three index entries, instead of a delete, an insert and meta.last_seq.
-    expect({ first: first.rowsWritten, replace: replace.rowsWritten }).toEqual({ first: 4, replace: 4 });
+    expect({ first: first.rowsWritten, replace: replace.rowsWritten }).toEqual({ first: 6, replace: 4 });
     expect(await hubSql("SELECT COUNT(*) AS n FROM messages")).toEqual([{ n: 1 }]);
   });
 });

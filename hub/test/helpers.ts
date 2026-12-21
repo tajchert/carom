@@ -253,6 +253,7 @@ export async function fillQueue(from: TestDevice, to: string[], count: number, e
     Date.now() + 3600_000,
   );
   await hubSql("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_seq', ?)", String(start + count));
+  await hubSql("UPDATE devices SET pending = pending + ? WHERE id IN (SELECT value FROM json_each(?))", count, JSON.stringify(to));
   return Array.from({ length: count }, (_, i) => start + i + 1);
 }
 

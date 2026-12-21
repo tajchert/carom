@@ -16,6 +16,7 @@ describe("schema migrations", () => {
       sql.exec("DROP TABLE messages");
       sql.exec("DROP TABLE blobs");
       sql.exec("DROP INDEX pairings_expires");
+      sql.exec("ALTER TABLE devices DROP COLUMN pending");
       for (const column of ["push_endpoint", "push_p256dh", "push_auth"]) sql.exec(`ALTER TABLE devices ADD COLUMN ${column} TEXT`);
       sql.exec("ALTER TABLE devices ADD COLUMN push_sent_at INTEGER");
       sql.exec(`CREATE TABLE messages (
@@ -35,7 +36,7 @@ describe("schema migrations", () => {
       };
     });
     expect(result).toEqual({
-      version: "6",
+      version: "7",
       rows: [{ seq: 7, sender: "dev_a", msg_id: "m1", collapse: "c1", recipients: '["dev_b"]', envelope: '{"x":1}', expires_at: 123 }],
       indexes: ["blobs_expires", "blobs_msg", "messages_collapse", "messages_expires", "pairings_expires"],
       nullable: 0,
@@ -67,8 +68,8 @@ describe("schema migrations", () => {
       };
     });
     expect(result).toEqual({
-      version: "6",
-      devices: [{ id: "dev_a", status: "active", sign_pub: "sp", kx_pub: "kp", token_hash: "th", created_at: 1, last_seen: 2, cursor: 5, record: '{"r":1}' }],
+      version: "7",
+      devices: [{ id: "dev_a", status: "active", sign_pub: "sp", kx_pub: "kp", token_hash: "th", created_at: 1, last_seen: 2, cursor: 5, record: '{"r":1}', pending: 0 }],
       meta: ["claimed", "schema_version"],
     });
   });
@@ -78,6 +79,7 @@ describe("schema migrations", () => {
     const result = await runInDurableObject(stub, (_hub: Hub, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TABLE blobs");
+      sql.exec("ALTER TABLE devices DROP COLUMN pending");
       sql.exec(LOCKOUTS);
       sql.exec("UPDATE meta SET value = '3' WHERE key = 'schema_version'");
       migrate(state.storage);
@@ -91,17 +93,39 @@ describe("schema migrations", () => {
       };
     });
     expect(result).toEqual({
-      version: "6",
+      version: "7",
       columns: ["id", "owner", "msg_id", "size", "data", "expires_at"],
       indexes: ["blobs_expires", "blobs_msg"],
     });
     expect(DATA_TABLES).toContain("blobs");
   });
 
+  it("v7 counts each device's pending messages from the queue", async () => {
+    const stub = env.HUB.get(env.HUB.idFromName("migration-test-v7"));
+    const pending = await runInDurableObject(stub, (_hub: Hub, state) => {
+      const sql = state.storage.sql;
+      sql.exec("ALTER TABLE devices DROP COLUMN pending");
+      sql.exec(`INSERT INTO devices (id, status, sign_pub, kx_pub, token_hash, created_at, last_seen, cursor) VALUES
+        ('dev_a', 'active', 's', 'k', 'h', 1, 1, 0), ('dev_b', 'active', 's', 'k', 'h', 1, 1, 2), ('dev_c', 'active', 's', 'k', 'h', 1, 1, 0)`);
+      sql.exec(`INSERT INTO messages (seq, sender, msg_id, collapse, recipients, envelope, expires_at) VALUES
+        (1, 'dev_a', 'm1', NULL, '["dev_b","dev_c"]', '{}', 9e12), (2, 'dev_a', 'm2', NULL, '["dev_b"]', '{}', 9e12),
+        (3, 'dev_a', 'm3', NULL, '["dev_b","dev_c"]', '{}', 9e12), (4, 'dev_a', 'm4', NULL, '[]', NULL, 9e12)`);
+      sql.exec("UPDATE meta SET value = '6' WHERE key = 'schema_version'");
+      migrate(state.storage);
+      return sql.exec("SELECT id, pending FROM devices ORDER BY id").toArray();
+    });
+    expect(pending).toEqual([
+      { id: "dev_a", pending: 0 },
+      { id: "dev_b", pending: 1 },
+      { id: "dev_c", pending: 2 },
+    ]);
+  });
+
   it("v5 drops the lockouts table, and reset no longer lists it", async () => {
     const stub = env.HUB.get(env.HUB.idFromName("migration-test-v5"));
     const tables = await runInDurableObject(stub, (_hub: Hub, state) => {
       const sql = state.storage.sql;
+      sql.exec("ALTER TABLE devices DROP COLUMN pending");
       sql.exec(LOCKOUTS);
       sql.exec("INSERT INTO lockouts VALUES ('setup', 1, 0, 9999999999999)");
       sql.exec("UPDATE meta SET value = '4' WHERE key = 'schema_version'");
