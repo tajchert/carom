@@ -633,6 +633,23 @@ class NotificationForwarderTest {
     }
 
     @Test
+    fun `a notification removed while it is being read is neither loaded nor sent`() = runTest {
+        var loads = 0
+        val f = forwarder(images = ImageLoader { sources -> loads++; encodeAll.load(sources) })
+        f.onPosted("k1") {
+            delay(100) // a slow read; the user dismisses the notification meanwhile
+            withImage("1")
+        }
+        runCurrent()
+        f.onRemoved("k1")
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(fake.sent.isEmpty())
+        assertEquals(0, loads)
+    }
+
+    @Test
     fun `a removal waits for the send of the same key that is in flight`() = runTest {
         val f = forwarder(images = encodeAll, uploader = SlowUploader(delayMs = 5_000))
         f.onPosted("k1") { withImage("1") }

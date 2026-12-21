@@ -343,12 +343,13 @@ class NotificationForwarder(
     /**
      * Waits for [key]'s throttle window. True when [p] is still the newest state when the window
      * ends (trailing edge); false when a newer state arrived meanwhile and replaces it, since that
-     * one may be a completed progress bar or a call change that skips the wait.
+     * one may be a completed progress bar or a call change that skips the wait. Also false when a
+     * removal of [key] is already waiting: the notification is gone, so nothing is loaded or sent.
      */
     private suspend fun throttled(key: String, slot: Slot, p: Pending): Boolean {
         while (true) {
             val wait = synchronized(throttle) { throttle.delayFor(key, env.now(), p.traits) }
-            if (wait <= 0) return true
+            if (wait <= 0) return synchronized(lock) { slot.work !== Work.Remove }
             withTimeoutOrNull(wait) { slot.wake.receive() }
             if (synchronized(lock) { slot.work != null }) return false
         }
