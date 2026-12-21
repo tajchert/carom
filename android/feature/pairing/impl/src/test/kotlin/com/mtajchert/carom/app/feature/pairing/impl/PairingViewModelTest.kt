@@ -5,6 +5,8 @@ import com.mtajchert.carom.app.core.data.sync.Enrollment
 import com.mtajchert.carom.app.core.data.sync.EnrollmentError
 import com.mtajchert.carom.app.core.data.sync.EnrollmentResult
 import com.mtajchert.carom.app.core.data.sync.HubProvider
+import com.mtajchert.carom.app.core.hub.HubClient
+import com.mtajchert.carom.app.core.hub.PairStatus
 import com.mtajchert.carom.app.core.protocol.DeviceIds
 import com.mtajchert.carom.app.core.protocol.Identity
 import com.mtajchert.carom.app.core.protocol.Pairing
@@ -20,6 +22,7 @@ import com.mtajchert.carom.app.feature.pairing.api.PushedPairCandidate
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -97,6 +100,65 @@ class PairingViewModelTest {
         assertEquals(PairingUiState.Added(confirm.fingerprint), vm.uiState.value)
         advanceTimeBy(Enrollment.WELCOME_POLL_MS + 1)
         assertTrue(joining.await() is EnrollmentResult.Enrolled)
+    }
+
+    @Test
+    fun `an unreachable hub on approve keeps the candidate so approving again succeeds`() = runTest(dispatcher) {
+        setUpInviter()
+        val vm = viewModel()
+        runCurrent()
+        backgroundScope.launch { vm.watch() }
+        val joining = join(vm.code.uri)
+        runCurrent()
+        advanceTimeBy(2_001)
+        val confirm = vm.uiState.value as PairingUiState.Confirm
+
+        hub.failures["POST /v1/pair/:id/welcome"] = FakeHub.networkFailure()
+        vm.approve()
+        runCurrent()
+        assertEquals(confirm.copy(approving = false), vm.uiState.value)
+
+        vm.approve()
+        runCurrent()
+        assertEquals(PairingUiState.Added(confirm.fingerprint), vm.uiState.value)
+        advanceTimeBy(Enrollment.WELCOME_POLL_MS + 1)
+        assertTrue(joining.await() is EnrollmentResult.Enrolled)
+    }
+
+    @Test
+    fun `a candidate left unanswered expires with the code`() = runTest(dispatcher) {
+        setUpInviter()
+        val vm = viewModel()
+        runCurrent()
+        backgroundScope.launch { vm.watch() }
+        join(vm.code.uri)
+        runCurrent()
+        advanceTimeBy(2_001)
+        assertTrue(vm.uiState.value is PairingUiState.Confirm)
+
+        advanceTimeBy(Enrollment.PAIRING_TTL_MS)
+        assertEquals(PairingUiState.Failed(EnrollmentError.EXPIRED), vm.uiState.value)
+    }
+
+    @Test
+    fun `a hanging poll does not freeze the countdown or delay expiry`() = runTest(dispatcher) {
+        setUpInviter()
+        val hanging = HubProvider {
+            inviter.hubProvider.client()?.let { inner ->
+                object : HubClient by inner {
+                    override suspend fun pairStatus(pairId: String): PairStatus = awaitCancellation()
+                }
+            }
+        }
+        val enrollment = Enrollment(inviter.vault, hub.factory, hanging, inviter.state, FakeCaromSync(), clock)
+        val vm = PairingViewModel(enrollment, null, clock, PairingViewModel.POLL_INTERVAL_MS)
+        runCurrent()
+        backgroundScope.launch { vm.watch() }
+
+        advanceTimeBy(10_001)
+        assertEquals(290, vm.code.secondsLeft)
+        advanceTimeBy(Enrollment.PAIRING_TTL_MS)
+        assertEquals(PairingUiState.Failed(EnrollmentError.EXPIRED), vm.uiState.value)
     }
 
     @Test

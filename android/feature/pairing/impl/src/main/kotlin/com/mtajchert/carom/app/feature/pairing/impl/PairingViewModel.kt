@@ -119,28 +119,35 @@ class PairingViewModel internal constructor(
             }
         }
         var sinceLastPoll = 0L
+        var polling: Job? = null
         while (true) {
             delay(TICK_MS)
             sinceLastPoll += TICK_MS
             val current = invite ?: continue
-            if (state.value !is PairingUiState.ShowingCode) continue
-            if (tick(current) && sinceLastPoll >= pollIntervalMs) {
+            if (!tick(current)) continue
+            // Polled in its own coroutine so a hanging request never stalls the countdown or the expiry.
+            if (state.value is PairingUiState.ShowingCode && sinceLastPoll >= pollIntervalMs && polling?.isActive != true) {
                 sinceLastPoll = 0
-                onCheck(current, enrollment.checkCandidate(current))
+                polling = launch { onCheck(current, enrollment.checkCandidate(current)) }
             }
         }
     }
 
-    /** Updates the countdown; returns false once the code expired. */
+    /**
+     * Updates the countdown and expires the code (also while a candidate waits for an answer);
+     * returns false when the code is not waiting any more.
+     */
     private suspend fun tick(current: Invite): Boolean = mutex.withLock {
-        if (invite !== current || state.value !is PairingUiState.ShowingCode) return@withLock false
+        val s = state.value
+        val waiting = s is PairingUiState.ShowingCode || (s is PairingUiState.Confirm && !s.approving)
+        if (invite !== current || !waiting) return@withLock false
         val left = secondsLeft()
         if (left <= 0) {
             wipe()
             state.value = PairingUiState.Failed(EnrollmentError.EXPIRED)
             false
         } else {
-            state.value = PairingUiState.ShowingCode(current.uri, left)
+            if (s is PairingUiState.ShowingCode) state.value = PairingUiState.ShowingCode(current.uri, left)
             true
         }
     }
@@ -183,6 +190,13 @@ class PairingViewModel internal constructor(
             }
             val result = enrollment.approve(current, verified)
             mutex.withLock {
+                // A dropped connection keeps the verified candidate so the user can approve again before the code expires.
+                if (result is EnrollmentResult.Failed && result.error == EnrollmentError.UNREACHABLE &&
+                    invite === current && secondsLeft() > 0
+                ) {
+                    state.value = confirm.copy(approving = false)
+                    return@withLock
+                }
                 state.value = when (result) {
                     is EnrollmentResult.Enrolled -> PairingUiState.Added(confirm.fingerprint)
                     is EnrollmentResult.Failed -> PairingUiState.Failed(result.error)
