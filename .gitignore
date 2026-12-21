@@ -35,3 +35,6 @@ macos/**/xcuserdata/
 
 # Local
 .worktrees/
+
+# Local agent worktrees
+.claude/worktrees/
