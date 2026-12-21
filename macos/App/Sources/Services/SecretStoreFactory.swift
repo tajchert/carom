@@ -14,9 +14,11 @@ import os
 /// The choice is made so that keys are never silently lost:
 /// 1. the store that already holds this Mac's keys wins (a build that gains or loses the
 ///    entitlement keeps using the same keys);
-/// 2. otherwise the data protection keychain is used if a write, read and delete round trip
+/// 2. a store whose read was refused (locked, access denied) may hold them too, so it wins next
+///    and the app reports unreadable keys instead of starting over in the other store;
+/// 3. otherwise the data protection keychain is used if a write, read and delete round trip
 ///    works there;
-/// 3. otherwise the login keychain.
+/// 4. otherwise the login keychain.
 ///
 /// Ad hoc builds ("Sign to Run Locally") have no stable code identity, so macOS may ask for
 /// access to the login keychain item after each rebuild. Team-signed Debug builds (see
@@ -40,13 +42,25 @@ enum SecretStoreFactory {
     }
 
     static func choose(preferred: any SecretStore, fallback: any SecretStore) -> Choice {
-        if holdsSecrets(preferred) { return .dataProtection }
-        if holdsSecrets(fallback) { return .login }
+        let inPreferred = holdsSecrets(preferred)
+        let inFallback = holdsSecrets(fallback)
+        if inPreferred == .yes { return .dataProtection }
+        if inFallback == .yes { return .login }
+        if inPreferred == .unreadable { return .dataProtection }
+        if inFallback == .unreadable { return .login }
         return roundTrips(preferred) ? .dataProtection : .login
     }
 
-    private static func holdsSecrets(_ store: any SecretStore) -> Bool {
-        (try? store.read(SecretVault.itemKey)) != nil
+    private enum Holding { case yes, no, unreadable }
+
+    private static func holdsSecrets(_ store: any SecretStore) -> Holding {
+        do {
+            return try store.read(SecretVault.itemKey) == nil ? .no : .yes
+        } catch {
+            if case .keychain(let status) = error, status == errSecMissingEntitlement { return .no }
+            log.error("secrets keychain read refused")
+            return .unreadable
+        }
     }
 
     /// Writes, reads back and deletes a throwaway item.
