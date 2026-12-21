@@ -1,7 +1,6 @@
 package com.mtajchert.carom.app.core.hub.di
 
 import com.mtajchert.carom.app.core.hub.HubClientFactory
-import com.mtajchert.carom.app.core.hub.HubSocket
 import com.mtajchert.carom.app.core.hub.OkHttpHubClientFactory
 import dagger.Binds
 import dagger.Module
@@ -23,7 +22,8 @@ abstract class HubModule {
     companion object {
         /**
          * One client for the whole app. No logging interceptor: request bodies carry sealed
-         * content and headers carry the device token, and neither may be logged.
+         * content and headers carry the device token, and neither may be logged. No pings either:
+         * pooled REST connections would keep pinging until evicted; the socket adds its own.
          */
         @Provides
         @Singleton
@@ -32,7 +32,6 @@ abstract class HubModule {
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .callTimeout(60, TimeUnit.SECONDS)
-            .pingInterval(HubSocket.PING_INTERVAL_S, TimeUnit.SECONDS)
             .build()
     }
 }
