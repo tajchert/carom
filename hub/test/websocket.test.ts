@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { MAX_SOCKETS_PER_DEVICE } from "../src/sockets";
 import { call, connect, fillQueue, hubSql, pairDevice, roundTrip, send, setupFirstDevice, wipeHub, type Json } from "./helpers";
 
 beforeEach(wipeHub);
@@ -114,6 +115,22 @@ describe("WebSocket", () => {
     socket.ws.send("ping");
     expect(await socket.next()).toBe("pong");
     socket.ws.close();
+  });
+
+  it("keeps only the newest sockets of a device, closing the oldest as a normal close", async () => {
+    const a = await setupFirstDevice();
+    const b = await pairDevice(a);
+    const other = await connect(a);
+    const sockets = [];
+    for (let i = 0; i < MAX_SOCKETS_PER_DEVICE + 2; i++) {
+      sockets.push(await connect(b));
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    for (const old of sockets.slice(0, 2)) expect(await old.closed).toMatchObject({ code: 1000, reason: "superseded" });
+    const live = await send(a, { to: [b.id] });
+    for (const socket of sockets.slice(2)) expect((await socket.next()).seq).toBe(live.seq);
+    // Another device's socket is untouched.
+    await roundTrip(other);
   });
 
   it("closes every socket with revoked on reset", async () => {

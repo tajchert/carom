@@ -633,6 +633,10 @@ Exact limits are enforced inside the Hub, which is single-threaded:
 auto-responds `pong` without waking. Clients SHOULD ping every 30 seconds and reconnect
 with jittered backoff (1 second doubling to 60 seconds).
 
+A device may hold at most 3 open sockets. A new socket closes the device's oldest sockets
+beyond that with code 1000 and reason `superseded`. Clients keep one socket and treat any close
+other than 4001 as a reason to reconnect with backoff.
+
 Server → client frames:
 
 - `{"t":"msg","seq":N,"envelope":{…}}`. On connect, the Hub sends the oldest unacknowledged

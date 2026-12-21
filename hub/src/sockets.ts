@@ -10,6 +10,34 @@ export type Frame =
 /** Close code sent to a revoked device (application range 4000-4999). */
 export const REVOKED_CLOSE_CODE = 4001;
 
+/** Sockets one device may hold. A new socket closes the oldest beyond this (SPEC §7). */
+export const MAX_SOCKETS_PER_DEVICE = 3;
+
+/** A normal close, which clients answer by reconnecting with backoff. */
+export const SUPERSEDED_CLOSE_CODE = 1000;
+
+const OPENED_TAG = "opened:";
+
+/** Tags for a new socket: the device id first (see deviceOf), then when it was opened. */
+export function socketTags(deviceId: string, now: number): string[] {
+  return [deviceId, `${OPENED_TAG}${now}`];
+}
+
+/** Closes all but the newest MAX_SOCKETS_PER_DEVICE open sockets of a device, keeping `newest`. */
+export function closeOldSockets(ctx: DurableObjectState, deviceId: string, newest: WebSocket): void {
+  const opened = (ws: WebSocket) => (ws === newest ? Infinity : Number(ctx.getTags(ws)[1]?.slice(OPENED_TAG.length) ?? 0));
+  const open = ctx.getWebSockets(deviceId).filter((ws) => ws.readyState === WebSocket.OPEN);
+  if (open.length <= MAX_SOCKETS_PER_DEVICE) return;
+  open.sort((x, y) => opened(y) - opened(x));
+  for (const ws of open.slice(MAX_SOCKETS_PER_DEVICE)) {
+    try {
+      ws.close(SUPERSEDED_CLOSE_CODE, "superseded");
+    } catch {
+      // Already closed.
+    }
+  }
+}
+
 /**
  * How far a socket's backlog has been sent (SPEC §7), kept in its hibernation attachment.
  * `sent` is the highest seq sent; `done` means the backlog is drained, so live messages may be

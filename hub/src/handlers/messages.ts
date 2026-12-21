@@ -4,7 +4,7 @@ import { callerOf, ok, stillActiveCaller, type Handler, type HubRuntime } from "
 import { b64decode } from "../encoding";
 import { HttpError, badRequest } from "../errors";
 import { parseEnvelope, verifyEnvelope } from "../envelope";
-import { backlogOf, hasLiveSocket, messageFrame, safeSend, sendMessageFrame, setBacklog } from "../sockets";
+import { backlogOf, closeOldSockets, hasLiveSocket, messageFrame, safeSend, sendMessageFrame, setBacklog, socketTags } from "../sockets";
 import { deleteBlobsOfMessage } from "../store/blobs";
 import { activeDeviceIds, type DeviceRow } from "../store/devices";
 import {
@@ -189,7 +189,8 @@ export const websocket: Handler = (call) => {
     throw new HttpError("bad_request", "expected a WebSocket upgrade");
   }
   const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
-  hub.ctx.acceptWebSocket(server, [caller.id]);
+  hub.ctx.acceptWebSocket(server, socketTags(caller.id, now));
+  closeOldSockets(hub.ctx, caller.id, server);
   sendPage(hub.sql, server, caller.id, caller.cursor, now);
   return new Response(null, { status: 101, webSocket: client });
 };
