@@ -1,9 +1,9 @@
 package com.mtajchert.carom.app.core.security
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.nio.ByteBuffer
-import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -32,10 +32,14 @@ class AndroidKeystoreCipher(private val alias: String = DEFAULT_ALIAS) : VaultCi
     }
 
     override fun decrypt(ciphertext: ByteArray, aad: ByteArray): ByteArray {
-        if (ciphertext.size <= IV_LENGTH) throw GeneralSecurityException("vault file too short")
-        val key = key(create = false) ?: throw GeneralSecurityException("vault key missing")
+        if (ciphertext.size <= IV_LENGTH) throw VaultUnreadableException("vault file too short")
+        val key = key(create = false) ?: throw VaultUnreadableException("vault key missing")
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, ciphertext, 0, IV_LENGTH))
+        try {
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, ciphertext, 0, IV_LENGTH))
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            throw VaultUnreadableException("vault key invalidated", e)
+        }
         cipher.updateAAD(aad)
         return cipher.doFinal(ciphertext, IV_LENGTH, ciphertext.size - IV_LENGTH)
     }

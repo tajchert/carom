@@ -4,6 +4,7 @@ import com.mtajchert.carom.app.core.protocol.B64
 import com.mtajchert.carom.app.core.protocol.Identity
 import com.mtajchert.carom.app.core.protocol.toB64
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,21 +13,34 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.security.GeneralSecurityException
+import javax.crypto.AEADBadTagException
 
 /** Encrypts the vault file. [AndroidKeystoreCipher] in the app; a software cipher in tests. */
 interface VaultCipher {
     fun encrypt(plaintext: ByteArray, aad: ByteArray): ByteArray
 
-    /** @throws GeneralSecurityException when the data cannot be authenticated or the key is gone. */
+    /**
+     * @throws AEADBadTagException or [VaultUnreadableException] when the data can never be opened
+     *   (failed authentication, key gone or invalidated); any other [GeneralSecurityException] is
+     *   treated as transient.
+     */
     fun decrypt(ciphertext: ByteArray, aad: ByteArray): ByteArray
 
     /** Deletes the key so a wiped vault cannot be recovered from a stale copy. */
     fun destroyKey()
 }
+
+/** The stored vault can never be decrypted: its key is missing or permanently invalidated. */
+class VaultUnreadableException(message: String, cause: Throwable? = null) : GeneralSecurityException(message, cause)
+
+/** The vault could not be read right now (Keystore or file error); the file is left in place. */
+class VaultUnavailableException(cause: Throwable) : IOException("vault temporarily unavailable", cause)
 
 /**
  * [SecretVault] in one encrypted file. Writes go to a temporary file that is then renamed, so
@@ -61,19 +75,39 @@ class FileSecretVault(
 
     private suspend fun loadLocked(): VaultContents {
         state.value?.let { return it }
-        val loaded = withContext(ioDispatcher) { read() }
-        state.value = loaded
-        return loaded
+        var attempt = 0
+        while (true) {
+            val loaded = try {
+                withContext(ioDispatcher) { read() }
+            } catch (e: GeneralSecurityException) {
+                if (++attempt >= READ_ATTEMPTS) throw VaultUnavailableException(e)
+                null
+            } catch (e: IOException) {
+                if (++attempt >= READ_ATTEMPTS) throw VaultUnavailableException(e)
+                null
+            }
+            if (loaded != null) {
+                state.value = loaded
+                return loaded
+            }
+            delay(RETRY_DELAY_MS * attempt)
+        }
     }
 
+    /** Transient Keystore and IO errors propagate; only provably unusable data is discarded. */
     private fun read(): VaultContents {
         if (!file.exists()) return VaultContents()
+        val bytes = file.readBytes()
+        val plaintext = try {
+            cipher.decrypt(bytes, AAD)
+        } catch (_: AEADBadTagException) {
+            return unusable()
+        } catch (_: VaultUnreadableException) {
+            return unusable()
+        }
         return try {
-            val plaintext = cipher.decrypt(file.readBytes(), AAD)
             decode(plaintext.decodeToString())
-        } catch (_: GeneralSecurityException) {
-            unusable()
-        } catch (_: IOException) {
+        } catch (_: SerializationException) {
             unusable()
         } catch (_: IllegalArgumentException) {
             unusable()
@@ -89,11 +123,11 @@ class FileSecretVault(
     private fun write(contents: VaultContents) {
         file.parentFile?.mkdirs()
         val tmp = File(file.path + TMP_SUFFIX)
-        tmp.writeBytes(cipher.encrypt(encode(contents).encodeToByteArray(), AAD))
-        if (!tmp.renameTo(file)) {
-            file.delete()
-            if (!tmp.renameTo(file)) throw IOException("cannot replace the vault file")
+        FileOutputStream(tmp).use { out ->
+            out.write(cipher.encrypt(encode(contents).encodeToByteArray(), AAD))
+            out.fd.sync()
         }
+        if (!tmp.renameTo(file)) throw IOException("cannot replace the vault file")
     }
 
     @Serializable
@@ -131,6 +165,8 @@ class FileSecretVault(
 
     private companion object {
         const val TMP_SUFFIX = ".tmp"
+        const val READ_ATTEMPTS = 3
+        const val RETRY_DELAY_MS = 200L
         val AAD = "carom/android/vault/v1".encodeToByteArray()
         val JSON = Json { ignoreUnknownKeys = true }
     }

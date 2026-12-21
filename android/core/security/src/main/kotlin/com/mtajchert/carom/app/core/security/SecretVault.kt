@@ -65,7 +65,8 @@ interface SecretVault {
 
     /**
      * Reads the vault. Returns empty contents when nothing is stored, and also when the stored
-     * data cannot be opened (restored backup, lost Keystore key): the app then onboards again.
+     * data provably cannot be opened (restored backup, lost Keystore key): the app then onboards
+     * again. Transient Keystore or file errors leave the data in place and throw after retrying.
      */
     suspend fun load(): VaultContents
 

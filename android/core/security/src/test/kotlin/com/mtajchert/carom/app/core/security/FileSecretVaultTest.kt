@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -61,6 +62,40 @@ class FileSecretVaultTest {
     }
 
     @Test
+    fun `a transient Keystore failure keeps the vault and retries`() = scope.runTest {
+        vault().update { it.copy(deviceToken = "t") }
+        val flaky = FlakyCipher(cipher, failures = 2) { GeneralSecurityException("keystore busy") }
+        assertEquals("t", vault(flaky).load().deviceToken)
+        assertTrue(file.exists())
+    }
+
+    @Test
+    fun `a persistent transient failure surfaces the error and never deletes the vault`() = scope.runTest {
+        vault().update { it.copy(deviceToken = "t") }
+        val broken = vault(FlakyCipher(cipher, failures = Int.MAX_VALUE) { java.io.IOException("read failed") })
+        try {
+            broken.load()
+            fail("expected VaultUnavailableException")
+        } catch (_: VaultUnavailableException) {
+        }
+        try {
+            broken.update { it.copy(deviceToken = "overwritten") }
+            fail("expected VaultUnavailableException")
+        } catch (_: VaultUnavailableException) {
+        }
+        assertTrue(file.exists())
+        assertEquals("t", vault().load().deviceToken)
+    }
+
+    @Test
+    fun `a write leaves no temporary file behind`() = scope.runTest {
+        vault().update { it.copy(deviceToken = "t") }
+        vault().update { it.copy(deviceToken = "u") }
+        assertFalse(File(file.path + ".tmp").exists())
+        assertEquals("u", vault().load().deviceToken)
+    }
+
+    @Test
     fun `wipe deletes the file and the key`() = scope.runTest {
         val v = vault()
         v.update { it.copy(deviceToken = "t") }
@@ -79,6 +114,17 @@ class FileSecretVaultTest {
         assertEquals(listOf(1L, 2L), contents.prunedGroupKeys(now = day + Protocol.Limits.OLD_KEY_RETENTION_MS).groupKeys.map { it.kv })
         assertEquals(listOf(2L), contents.prunedGroupKeys(now = day + Protocol.Limits.OLD_KEY_RETENTION_MS + 1).groupKeys.map { it.kv })
         assertEquals(2L, contents.currentKey!!.kv)
+    }
+
+    private class FlakyCipher(
+        private val delegate: VaultCipher,
+        private var failures: Int,
+        private val error: () -> Exception,
+    ) : VaultCipher by delegate {
+        override fun decrypt(ciphertext: ByteArray, aad: ByteArray): ByteArray {
+            if (failures-- > 0) throw error()
+            return delegate.decrypt(ciphertext, aad)
+        }
     }
 
     /** AES-GCM with an in-memory key: the same file format as the Keystore cipher. */
