@@ -182,9 +182,10 @@ public actor SyncEngine {
         try await setup(hubURL: hub, setupToken: token)
     }
 
-    public func setup(hubURL: String, setupToken: String) async throws {
+    public func setup(hubURL rawHubURL: String, setupToken: String) async throws {
         try requireNoStoredIdentity()
-        guard QR.isValidHubURL(hubURL), let url = URL(string: hubURL) else { throw SyncError.invalidURI }
+        guard QR.isValidHubURL(rawHubURL), let hubURL = QR.normalizedHubURL(rawHubURL),
+              let url = URL(string: hubURL) else { throw SyncError.invalidURI }
         let identity = try pendingSetupIdentity(hubURL: hubURL)
         let creds = try await hubFactory(url, nil).setup(setupToken: setupToken, signPub: identity.signPub,
                                                           kxPub: identity.kxPub)
@@ -197,17 +198,27 @@ public actor SyncEngine {
 
     /// The identity for a setup of `hubURL`: the one a previous attempt sent there (its answer
     /// may have been lost after the Hub was claimed), or a new one, stored before it is sent.
+    /// A pending item that no longer decodes is replaced; a Keychain error stops the setup.
     private func pendingSetupIdentity(hubURL: String) throws -> DeviceIdentity {
         do {
-            if let pending = try vault.loadPendingSetup(), pending.hubURL == hubURL { return pending.identity }
+            var pending: [PendingSetup]
+            do { pending = try vault.loadPendingSetups() } catch SecretStoreError.corrupted {
+                log.error("pending setup unreadable, replacing it")
+                pending = []
+            }
+            if let match = pending.last(where: { $0.hubURL == hubURL }) { return match.identity }
             let identity = DeviceIdentity.generate(random: random)
-            try vault.savePendingSetup(PendingSetup(hubURL: hubURL, identity: identity))
+            pending.append(PendingSetup(hubURL: hubURL, identity: identity))
+            try vault.savePendingSetups(pending)
             return identity
         } catch {
             throw SyncError.store("\(error)")
         }
     }
 
+    /// Writes the state, then the keys, then forgets the pending setup. Keys without a state
+    /// would read as a damaged identity on the next launch; a state without keys is discarded by
+    /// `load()` and the pending identity is reused.
     private func install(identity: DeviceIdentity, token: String, hubURL: String, keys: [GroupKey]) throws {
         try requireNoStoredIdentity()
         let newSecrets = DeviceSecrets(identity: identity, token: token, groupKeys: keys)
@@ -215,11 +226,16 @@ public actor SyncEngine {
         newState.hubURL = hubURL
         newState.deviceId = identity.deviceId
         newState.deviceName = config.deviceName
-        do { try vault.save(newSecrets) } catch { throw SyncError.store("\(error)") }
+        cancelPendingPersist()
+        do { try stateStore.save(newState) } catch { throw SyncError.store("\(error)") }
+        do { try vault.save(newSecrets) } catch {
+            try? stateStore.wipe()
+            throw SyncError.store("\(error)")
+        }
         do { try vault.clearPendingSetup() } catch { log.error("pending setup not cleared") }
         secrets = newSecrets
         replaceState(newState)
-        persistImmediately()
+        stateDirty = false
     }
 
     // MARK: - Onboarding: joining through an existing member

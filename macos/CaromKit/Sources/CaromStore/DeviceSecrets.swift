@@ -99,15 +99,25 @@ public struct SecretVault: Sendable {
     }
 
     public static let pendingSetupKey = "pending-setup.v1"
+    public static let maxPendingSetups = 4
 
-    public func loadPendingSetup() throws(SecretStoreError) -> PendingSetup? {
-        guard let data = try store.read(Self.pendingSetupKey) else { return nil }
-        guard let pending = try? JSONDecoder().decode(PendingSetup.self, from: data) else { throw .corrupted }
-        return pending
+    /// Pending setups, one per Hub, oldest first. A setup of another Hub adds its own entry, so
+    /// the earlier identity survives until a setup succeeds and clears them all.
+    public func loadPendingSetups() throws(SecretStoreError) -> [PendingSetup] {
+        guard let data = try store.read(Self.pendingSetupKey) else { return [] }
+        if let list = try? JSONDecoder().decode([PendingSetup].self, from: data) { return list }
+        guard let single = try? JSONDecoder().decode(PendingSetup.self, from: data) else { throw .corrupted }
+        return [single]
     }
 
-    public func savePendingSetup(_ pending: PendingSetup) throws(SecretStoreError) {
-        guard let data = try? JSONEncoder().encode(pending) else { throw .corrupted }
+    public func loadPendingSetup(hubURL: String) throws(SecretStoreError) -> PendingSetup? {
+        try loadPendingSetups().last { $0.hubURL == hubURL }
+    }
+
+    public func savePendingSetups(_ pending: [PendingSetup]) throws(SecretStoreError) {
+        guard let data = try? JSONEncoder().encode(Array(pending.suffix(Self.maxPendingSetups))) else {
+            throw .corrupted
+        }
         try store.write(Self.pendingSetupKey, data)
     }
 

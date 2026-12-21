@@ -94,6 +94,15 @@ public enum QR {
         return scheme == "http" && loopbackHosts.contains(host)
     }
 
+    /// The Hub URL in one spelling: lowercase scheme and host, no trailing slash.
+    public static func normalizedHubURL(_ s: String) -> String? {
+        guard var comps = URLComponents(string: s) else { return nil }
+        comps.scheme = comps.scheme?.lowercased()
+        comps.host = comps.host?.lowercased()
+        while comps.path.hasSuffix("/") { comps.path.removeLast() }
+        return comps.string
+    }
+
     public static func isValidSetupToken(_ s: String) -> Bool {
         s.utf16.count >= minSetupToken && !hasControl(s)
     }

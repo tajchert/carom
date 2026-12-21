@@ -138,7 +138,7 @@ struct PendingSetupTests {
         let mac = await TestDevice.make("Mac", hub: hub)
         await #expect(throws: HubError.self) { try await mac.engine.setup(hubURL: hubURL, setupToken: hub.setupToken) }
         let claimedBy = try #require(await hub.activeIds().first)
-        let pending = try #require(try SecretVault(store: mac.secrets).loadPendingSetup())
+        let pending = try #require(try SecretVault(store: mac.secrets).loadPendingSetup(hubURL: hubURL))
         #expect(pending.hubURL == hubURL)
         #expect(pending.identity.deviceId == claimedBy)
 
@@ -148,31 +148,108 @@ struct PendingSetupTests {
         try await relaunched.setup(hubURL: hubURL, setupToken: hub.setupToken)
         #expect(await relaunched.deviceId == claimedBy)
         #expect(await hub.activeIds() == [claimedBy])
-        #expect(try SecretVault(store: mac.secrets).loadPendingSetup() == nil)
+        #expect(try SecretVault(store: mac.secrets).loadPendingSetups().isEmpty)
         guard case .noRecipients = try await relaunched.send(ClipboardSet(text: "x")) else {
             Issue.record("token not usable")
             return
         }
     }
 
-    @Test("a setup of a different Hub replaces the pending identity")
+    @Test("a setup of a different Hub keeps the first pending identity until one succeeds")
     func differentHub() async throws {
         let first = FakeHub()
         await first.loseSetupResponses(1)
         let mac = await TestDevice.make("Mac", hub: first)
         await #expect(throws: HubError.self) { try await mac.engine.setup(hubURL: hubURL, setupToken: first.setupToken) }
-        let old = try #require(try SecretVault(store: mac.secrets).loadPendingSetup())
+        let vault = SecretVault(store: mac.secrets)
+        let old = try #require(try vault.loadPendingSetup(hubURL: hubURL))
 
         let second = FakeHub()
-        let engine = SyncEngine(configuration: SyncConfiguration(deviceName: "Mac"), secrets: mac.secrets,
-                                state: mac.state, hub: second.factory)
+        let other = SyncEngine(configuration: SyncConfiguration(deviceName: "Mac"), secrets: mac.secrets,
+                               state: mac.state, hub: second.factory)
         await second.loseSetupResponses(1)
         await #expect(throws: HubError.self) {
-            try await engine.setup(hubURL: "https://other.test", setupToken: second.setupToken)
+            try await other.setup(hubURL: "https://other.test", setupToken: second.setupToken)
         }
-        let replaced = try #require(try SecretVault(store: mac.secrets).loadPendingSetup())
-        #expect(replaced.hubURL == "https://other.test")
-        #expect(replaced.identity.deviceId != old.identity.deviceId)
+        let added = try #require(try vault.loadPendingSetup(hubURL: "https://other.test"))
+        #expect(added.identity.deviceId != old.identity.deviceId)
+        #expect(try vault.loadPendingSetup(hubURL: hubURL) == old)
+
+        // Back to the first Hub: its claimed key is reused and the setup succeeds.
+        let back = SyncEngine(configuration: SyncConfiguration(deviceName: "Mac"), secrets: mac.secrets,
+                              state: mac.state, hub: first.factory)
+        try await back.setup(hubURL: hubURL, setupToken: first.setupToken)
+        #expect(await back.deviceId == old.identity.deviceId)
+        #expect(try vault.loadPendingSetups().isEmpty)
+    }
+
+    @Test("the Hub URL is compared and stored in one spelling")
+    func normalisedURL() async throws {
+        let hub = FakeHub()
+        await hub.loseSetupResponses(1)
+        let mac = await TestDevice.make("Mac", hub: hub)
+        await #expect(throws: HubError.self) {
+            try await mac.engine.setup(hubURL: "HTTPS://Hub.Test/", setupToken: hub.setupToken)
+        }
+        let claimedBy = try #require(await hub.activeIds().first)
+        try await mac.engine.setup(hubURL: hubURL, setupToken: hub.setupToken)
+        #expect(await mac.engine.deviceId == claimedBy)
+        #expect(await mac.engine.hubURL == hubURL)
+    }
+
+    @Test("a pending item that doesn't decode is replaced, a refused read stops the setup")
+    func unreadablePending() async throws {
+        let hub = FakeHub()
+        let secrets = RefusingSecretStore()
+        secrets.inner.write(SecretVault.pendingSetupKey, Data("garbage".utf8))
+        let engine = SyncEngine(configuration: SyncConfiguration(deviceName: "Mac"), secrets: secrets,
+                                state: InMemoryStateStore(), hub: hub.factory)
+        try await engine.setup(hubURL: hubURL, setupToken: hub.setupToken)
+        #expect(await engine.isConfigured)
+
+        let refused = RefusingSecretStore()
+        let blocked = SyncEngine(configuration: SyncConfiguration(deviceName: "Mac"), secrets: refused,
+                                 state: InMemoryStateStore(), hub: FakeHub().factory)
+        refused.refuse(true)
+        await #expect(throws: SyncError.self) { try await blocked.setup(hubURL: hubURL, setupToken: hub.setupToken) }
+        #expect(refused.inner.read(SecretVault.pendingSetupKey) == nil)
+    }
+
+    @Test("a failed state write leaves no keys behind and the retry reuses the pending identity")
+    func stateWriteFails() async throws {
+        let hub = FakeHub()
+        let secrets = InMemorySecretStore()
+        let state = CountingStateStore()
+        state.setFailing(true)
+        let engine = SyncEngine(configuration: SyncConfiguration(deviceName: "Mac"), secrets: secrets,
+                                state: state, hub: hub.factory)
+        await #expect(throws: SyncError.self) { try await engine.setup(hubURL: hubURL, setupToken: hub.setupToken) }
+        #expect(secrets.read(SecretVault.itemKey) == nil)
+        #expect(!(await engine.isConfigured))
+        let claimedBy = try #require(await hub.activeIds().first)
+
+        state.setFailing(false)
+        try await engine.setup(hubURL: hubURL, setupToken: hub.setupToken)
+        #expect(await engine.deviceId == claimedBy)
+    }
+
+    @Test("a state written without keys is discarded on launch and the pending identity reused")
+    func stateWithoutKeys() async throws {
+        let hub = FakeHub()
+        let mac = await TestDevice.make("Mac", hub: hub)
+        try await mac.engine.setup(hubURL: hubURL, setupToken: hub.setupToken)
+        let id = try #require(await mac.engine.deviceId)
+        // A crash between the state and the key write: state on disk, pending item, no keys.
+        let identity = try #require(try SecretVault(store: mac.secrets).load()).identity
+        mac.secrets.delete(SecretVault.itemKey)
+        try SecretVault(store: mac.secrets).savePendingSetups([PendingSetup(hubURL: hubURL, identity: identity)])
+
+        let relaunched = SyncEngine(configuration: SyncConfiguration(deviceName: "Mac"), secrets: mac.secrets,
+                                    state: mac.state, hub: hub.factory)
+        #expect(try await relaunched.load() == false)
+        #expect(mac.state.load() == nil)
+        try await relaunched.setup(hubURL: hubURL, setupToken: hub.setupToken)
+        #expect(await relaunched.deviceId == id)
     }
 
     @Test("another key can't take over a claimed Hub")
