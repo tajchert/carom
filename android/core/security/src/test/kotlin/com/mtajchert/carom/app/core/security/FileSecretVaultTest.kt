@@ -164,6 +164,12 @@ class FileSecretVaultTest {
     }
 
     @Test
+    fun `syncing the directory after a rename is best effort`() {
+        syncDirectory(file.parentFile!!)
+        syncDirectory(File(file.parentFile, "missing"))
+    }
+
+    @Test
     fun `wipe deletes the file and the key`() = scope.runTest {
         val v = vault()
         v.update { it.copy(deviceToken = "t") }

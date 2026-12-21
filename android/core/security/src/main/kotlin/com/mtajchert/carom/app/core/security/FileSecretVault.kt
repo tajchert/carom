@@ -18,6 +18,8 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.security.GeneralSecurityException
 import java.security.ProviderException
 import javax.crypto.AEADBadTagException
@@ -154,6 +156,7 @@ class FileSecretVault(
             out.fd.sync()
         }
         if (!tmp.renameTo(file)) throw IOException("cannot replace the vault file")
+        file.parentFile?.let(::syncDirectory)
     }
 
     @Serializable
@@ -205,5 +208,14 @@ class FileSecretVault(
         val RETRY_DELAYS_MS = longArrayOf(250, 500, 1_000, 2_000, 2_000, 2_000)
         val AAD = "carom/android/vault/v1".encodeToByteArray()
         val JSON = Json { ignoreUnknownKeys = true }
+    }
+}
+
+/** Flushes a directory entry change (a rename) to disk. Best effort: not every file system allows it. */
+internal fun syncDirectory(dir: File) {
+    try {
+        FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
+    } catch (_: IOException) {
+    } catch (_: UnsupportedOperationException) {
     }
 }
