@@ -12,11 +12,13 @@ import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
@@ -234,11 +236,13 @@ class NotificationForwarder(
         val encoded = loadImages(n.key, sources)
         val refs = if (encoded.isEmpty()) emptyMap() else uploader.upload(encoded)
         val work = Prepared(n.copy(imageSources = emptyMap()), admitted.label, admitted.hide, encoded, UpdateThrottle.Traits(), hash = "")
-        val result = sendBody(work, refs, NotificationMapper.MAX_BODY_BYTES, resync = true, onlyTo)
-            .let { if (it == SendResult.TooLarge) sendBody(work, refs, NotificationMapper.FALLBACK_BODY_BYTES, resync = true, onlyTo) else it }
-        // The Mac may now show this key, so a later removal must reach it.
-        if (result is SendResult.Sent || result is SendResult.Queued) forwarded.add(n.key, env.now())
-        after(result)
+        withContext(NonCancellable) {
+            val result = sendBody(work, refs, NotificationMapper.MAX_BODY_BYTES, resync = true, onlyTo)
+                .let { if (it == SendResult.TooLarge) sendBody(work, refs, NotificationMapper.FALLBACK_BODY_BYTES, resync = true, onlyTo) else it }
+            // The Mac may now show this key, so a later removal must reach it.
+            if (result is SendResult.Sent || result is SendResult.Queued) forwarded.add(n.key, env.now())
+            after(result)
+        }
     }
 
     private sealed interface Admission {
@@ -426,23 +430,27 @@ class NotificationForwarder(
         if (synchronized(throttle) { throttle.isDuplicate(key, work.hash) }) return
         val refs = if (work.images.isEmpty()) emptyMap() else uploader.upload(work.images)
         synchronized(throttle) { throttle.markSent(key, env.now(), work.hash, work.traits) }
-        val result = try {
-            sendBody(work, refs, NotificationMapper.MAX_BODY_BYTES).let {
-                // The 64 KB budget leaves headroom, but JSON escaping can still push a body over; retry with a smaller one.
-                if (it == SendResult.TooLarge) sendBody(work, refs, NotificationMapper.FALLBACK_BODY_BYTES) else it
+        // A listener disconnect must not cut the send off from its bookkeeping: the message would wait in
+        // the outbox with no flush scheduled, and its removal would never be sent.
+        withContext(NonCancellable) {
+            val result = try {
+                sendBody(work, refs, NotificationMapper.MAX_BODY_BYTES).let {
+                    // The 64 KB budget leaves headroom, but JSON escaping can still push a body over; retry with a smaller one.
+                    if (it == SendResult.TooLarge) sendBody(work, refs, NotificationMapper.FALLBACK_BODY_BYTES) else it
+                }
+            } catch (e: VaultUnavailableException) {
+                // Not sent: a retry of the same state must not be taken for a duplicate.
+                synchronized(throttle) { throttle.forgetContent(key) }
+                throw e
             }
-        } catch (e: VaultUnavailableException) {
-            // Not sent: a retry of the same state must not be taken for a duplicate.
-            synchronized(throttle) { throttle.forgetContent(key) }
-            throw e
+            if (result is SendResult.Sent || result is SendResult.Queued) {
+                forwarded.add(key, env.now())
+            } else {
+                synchronized(throttle) { throttle.forgetContent(key) }
+            }
+            if (result is SendResult.Sent) activity.onForwarded(result.online)
+            after(result)
         }
-        if (result is SendResult.Sent || result is SendResult.Queued) {
-            forwarded.add(key, env.now())
-        } else {
-            synchronized(throttle) { throttle.forgetContent(key) }
-        }
-        if (result is SendResult.Sent) activity.onForwarded(result.online)
-        after(result)
     }
 
     private suspend fun sendBody(

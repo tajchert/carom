@@ -12,7 +12,11 @@ import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import com.mtajchert.carom.app.core.testing.repository.FakeUserPreferencesRepository
 import com.mtajchert.carom.app.core.testing.sync.FakeCaromSync
 import com.mtajchert.carom.app.core.testing.sync.FakeSyncWorkScheduler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -44,6 +48,7 @@ class NotificationForwarderTest {
     private fun TestScope.forwarder(
         images: ImageLoader = ImageLoader.None,
         uploader: BlobUploader = BlobUploader.None,
+        scope: CoroutineScope = backgroundScope,
     ): NotificationForwarder {
         val env = object : ForwardingEnvironment {
             override val ownPackage = "com.mtajchert.carom.app"
@@ -54,7 +59,7 @@ class NotificationForwarderTest {
             }
         }
         return NotificationForwarder(
-            scope = backgroundScope,
+            scope = scope,
             sync = sync,
             scheduler = scheduler,
             apps = apps,
@@ -910,6 +915,21 @@ class NotificationForwarderTest {
     }
 
     @Test
+    fun `a disconnect during a send still records the key and schedules the flush`() = runTest {
+        val connection = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
+        sync.sendDelayMs = 1_000
+        fake.nextSendResult = SendResult.Queued("01a1268a-e800-7000-8000-000000000000")
+        forwarder(scope = connection).onPosted("k1") { snapshot() }
+        runCurrent()
+
+        connection.cancel()
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(setOf("k1"), forwardedKeys.keys)
+        assertEquals(1, scheduler.flushes)
+    }
+
+    @Test
     fun `a removal that did not go out keeps the key so reconcile sends it again`() = runTest {
         val f = forwarder()
         f.onPosted("k1") { snapshot() }
@@ -1058,6 +1078,7 @@ class NotificationForwarderTest {
         var fetches = 0
         var tooLargeFirst = false
         var failNextSend: Exception? = null
+        var sendDelayMs = 0L
         var failFetch: Exception? = null
         val tooLargeBodies = mutableListOf<JsonObject>()
 
@@ -1076,6 +1097,7 @@ class NotificationForwarderTest {
             collapse: Boolean,
             ttlS: Long?,
         ): SendResult {
+            delay(sendDelayMs)
             failNextSend?.let {
                 failNextSend = null
                 throw it
