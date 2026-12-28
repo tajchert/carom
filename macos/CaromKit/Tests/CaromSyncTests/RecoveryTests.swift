@@ -103,6 +103,24 @@ struct RecoveryTests {
         try await mac.engine.refreshDirectory()
         #expect(await mac.engine.directory.first?.kv == 2)
     }
+
+    // MARK: Rekey and revoke
+
+    @Test("a rekey includes a device that paired since the last refresh")
+    func rekeyRefreshesFirst() async throws {
+        let (hub, mac, _) = try await pairedDevices()
+        let laptop = await TestDevice.make("Laptop", hub: hub)
+        let invite = try await mac.engine.createPairingInvite()
+        _ = try await laptop.engine.beginJoin(uri: invite.uri)
+        _ = try await mac.engine.pollPairing(pairId: invite.pairId)
+        try await mac.engine.approvePairing(pairId: invite.pairId)
+        try await laptop.engine.completeJoin()
+        #expect(await mac.engine.directory.count == 1)
+
+        try await mac.engine.rekey()
+        try await laptop.engine.refreshDirectory()
+        #expect(await laptop.engine.currentKv == 2)
+    }
 }
 
 /// A connection whose first pong arrives only after `open()`.

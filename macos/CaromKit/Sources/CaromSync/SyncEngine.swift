@@ -395,10 +395,19 @@ public actor SyncEngine {
     /// the trusted set. Concurrent calls share one refresh.
     public func refreshDirectory() async throws {
         if let running = refreshTask { return try await running.value }
-        let task = Task { try await self.performRefresh() }
+        let task = Task {
+            defer { self.refreshTask = nil }
+            try await self.performRefresh()
+        }
         refreshTask = task
-        defer { refreshTask = nil }
         try await task.value
+    }
+
+    /// A refresh that starts after this call. One already running may have read the Hub's answers
+    /// before the change the caller needs to see.
+    private func refreshDirectoryAnew() async throws {
+        if let running = refreshTask { _ = try? await running.value }
+        try await refreshDirectory()
     }
 
     private func performRefresh() async throws {
@@ -993,17 +1002,18 @@ public actor SyncEngine {
     }
 
     /// Generates K' (kv + 1), boxes it for every remaining member and `PUT /v1/keyring`. On 409
-    /// (a concurrent rekey) it installs the newer version and tries again.
+    /// (a concurrent rekey) it installs the newer version and tries again. Each try refreshes the
+    /// directory first, so a device paired moments ago gets the key too.
     public func rekey(excluding: Set<String> = []) async throws {
         for _ in 0..<3 {
+            try await refreshDirectoryAnew()
             let hub = try requireHub()
-            let listed = Set(try await hub.devices().map(\.id))
             guard let s = secrets, let current = s.current, let selfId = state.deviceId else {
                 throw SyncError.notConfigured
             }
             let leaving = excluding.contains(selfId)
             var members = leaving ? [] : [RekeyMember(id: selfId, kxPub: s.identity.kxPub)]
-            for (id, e) in state.directory where listed.contains(id) && !excluding.contains(id) {
+            for (id, e) in state.directory where !excluding.contains(id) {
                 guard let kx = e.record.kxPubBytes else { continue }
                 members.append(RekeyMember(id: id, kxPub: kx))
             }
@@ -1016,10 +1026,7 @@ public actor SyncEngine {
             do {
                 try await hub.putKeyring(version)
             } catch {
-                if error.status == 409 {
-                    _ = try await applyKeyring()
-                    continue
-                }
+                if error.status == 409 { continue }
                 throw error
             }
             // A leaving device does not keep K'; it deletes itself next.
