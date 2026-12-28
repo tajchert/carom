@@ -33,9 +33,49 @@ defaults:
     working-directory: android
 
 jobs:
+  # Cheap checks first: versions, then the Hub and protocol tests.
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Check tag matches the versions
+        if: github.ref_type == 'tag'
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          ANDROID_VERSION=$(grep -m1 'versionName = ' android/app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
+          HUB_VERSION=$(node -p "require('./hub/package.json').version")
+          MAC_VERSION=$(grep -m1 'MARKETING_VERSION:' macos/App/project.yml | awk '{print $2}')
+          # The build reads the committed project, which is stale if `xcodegen generate` was skipped.
+          XCODE_VERSION=$(grep 'MARKETING_VERSION = ' macos/App/Carom.xcodeproj/project.pbxproj | sed 's/.*= \(.*\);/\1/' | sort -u)
+          for pair in "android/app/build.gradle.kts:$ANDROID_VERSION" "hub/package.json:$HUB_VERSION" "macos/App/project.yml:$MAC_VERSION" "macos/App/Carom.xcodeproj:$XCODE_VERSION"; do
+            if [ "${pair#*:}" != "$TAG_VERSION" ]; then
+              echo "Tag $GITHUB_REF_NAME does not match version ${pair#*:} in ${pair%%:*}" >&2
+              exit 1
+            fi
+          done
+
+      - run: npm ci
+      - name: Hub typecheck and tests
+        run: |
+          npm run typecheck --workspace hub
+          npm test --workspace hub
+      - name: Protocol tests
+        run: npm test --workspace protocol/ts
+
   macos:
+    needs: preflight
     runs-on: macos-26
-    timeout-minutes: 45  # the notary wait alone may take 15
+    timeout-minutes: 60  # the notary wait alone may take 15
     outputs:
       notarized: ${{ steps.signing.outputs.enabled }}
     defaults:
@@ -70,6 +110,19 @@ jobs:
             exit 1
           fi
 
+      # Before the certificate is imported, so test code never runs next to it.
+      - name: CaromKit tests
+        working-directory: macos/CaromKit
+        run: swift test
+
+      - name: Mac app tests
+        run: |
+          set -o pipefail
+          xcodebuild -project Carom.xcodeproj -scheme Carom -configuration Debug \
+            -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/dd-test" \
+            DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
+            test | tail -n 60
+
       - name: Import Developer ID certificate
         id: cert
         if: steps.signing.outputs.enabled == 'true'
@@ -103,22 +156,32 @@ jobs:
           echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
           echo "keychain=$KEYCHAIN" >> "$GITHUB_OUTPUT"
 
-      - name: Build universal Developer ID signed app
-        if: steps.signing.outputs.enabled == 'true'
+      - name: Build universal app
         env:
+          SIGNED: ${{ steps.signing.outputs.enabled }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           IDENTITY: ${{ steps.cert.outputs.identity }}
           KEYCHAIN: ${{ steps.cert.outputs.keychain }}
         run: |
           set -o pipefail
+          if [ "$SIGNED" = "true" ]; then
+            SIGNING=(DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$IDENTITY"
+              OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN --timestamp" ENABLE_HARDENED_RUNTIME=YES
+              CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO)
+          else
+            SIGNING=(DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-)
+          fi
           xcodebuild -project Carom.xcodeproj -scheme Carom -configuration Release \
             -derivedDataPath "$RUNNER_TEMP/dd" -destination 'generic/platform=macOS' \
-            ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$IDENTITY" \
-            OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN --timestamp" ENABLE_HARDENED_RUNTIME=YES \
-            CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
+            ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO "${SIGNING[@]}" \
             build | tail -n 20
           APP="$RUNNER_TEMP/dd/Build/Products/Release/Carom.app"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            BUILT=$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")
+            [ "$BUILT" = "${GITHUB_REF_NAME#v}" ] \
+              || { echo "Carom.app is version $BUILT, not $GITHUB_REF_NAME." >&2; exit 1; }
+          fi
+          [ "$SIGNED" = "true" ] || exit 0
           codesign --verify --deep --strict "$APP"
           SIGNATURE=$(codesign -dvv "$APP" 2>&1)
           grep -q '^Authority=Developer ID Application' <<<"$SIGNATURE" \
@@ -158,15 +221,6 @@ jobs:
           xcrun stapler staple "$APP"
           xcrun stapler validate "$APP"
           spctl --assess --type execute -vv "$APP"
-
-      - name: Build universal ad-hoc signed app
-        if: steps.signing.outputs.enabled != 'true'
-        run: >-
-          xcodebuild -project Carom.xcodeproj -scheme Carom -configuration Release
-          -derivedDataPath "$RUNNER_TEMP/dd" -destination 'generic/platform=macOS'
-          ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO
-          DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-
-          build | tail -n 20
 
       - name: Verify and zip
         run: |
@@ -215,20 +269,6 @@ jobs:
 
       - name: Run unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
-
-      - name: Check tag matches versionName
-        if: github.ref_type == 'tag'
-        run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          ANDROID_VERSION=$(grep -m1 'versionName = ' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
-          HUB_VERSION=$(node -p "require('../hub/package.json').version")
-          MAC_VERSION=$(grep -m1 'MARKETING_VERSION:' ../macos/App/project.yml | awk '{print $2}')
-          for pair in "android/app/build.gradle.kts:$ANDROID_VERSION" "hub/package.json:$HUB_VERSION" "macos/App/project.yml:$MAC_VERSION"; do
-            if [ "${pair#*:}" != "$TAG_VERSION" ]; then
-              echo "Tag $GITHUB_REF_NAME does not match version ${pair#*:} in ${pair%%:*}" >&2
-              exit 1
-            fi
-          done
 
       - name: Decode release keystore
         env:
