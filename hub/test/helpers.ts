@@ -186,6 +186,15 @@ export class TestDevice {
     return { id: this.id, updated, kv, salt: b64(salt), ct: b64(ct), sig: b64(sig) };
   }
 
+  /** SPEC §5.5: a signed keyring version. */
+  keyring(kv: number, boxes: Record<string, { epk: string; ct: string }>): Json {
+    const parts = Object.keys(boxes)
+      .sort()
+      .map((id) => cat(lp(id), lp(unb64(boxes[id]!.epk)), lp(unb64(boxes[id]!.ct))));
+    const sig = ed25519.sign(cat(lp("carom/v1/rekey"), lp(this.id), u64(kv), ...parts), this.signSk);
+    return { kv, by: this.id, boxes, sig: b64(sig) };
+  }
+
   /** SPEC §8 step 2: mac and pop over the pairing request. */
   pairRequest(pairId: string, pairSecret: Uint8Array): Json {
     const kPair = hkdf(sha256, pairSecret, new Uint8Array(0), te.encode("carom/v1/pair"), 32);

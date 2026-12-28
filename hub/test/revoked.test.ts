@@ -10,12 +10,12 @@ describe("a device revoked while its request body is still arriving", () => {
   it("cannot publish the next keyring version", async () => {
     const a = await setupFirstDevice();
     const b = await pairDevice(a);
-    const held = await heldRequest(b, "PUT", "/v1/keyring", { kv: 2, by: b.id, boxes: { [b.id]: FAKE_BOX }, sig: b64(new Uint8Array(64)) });
+    const held = await heldRequest(b, "PUT", "/v1/keyring", b.keyring(2, { [b.id]: FAKE_BOX }));
     await call("DELETE", `/v1/devices/${b.id}`, { token: a.token });
     await expectError(held.release(), 401, "unauthorized");
     expect(await hubSql("SELECT kv FROM keyring")).toEqual([]);
     // The revoker's mandatory rekey is not blocked.
-    await call("PUT", "/v1/keyring", { token: a.token, body: { kv: 2, by: a.id, boxes: { [a.id]: FAKE_BOX }, sig: b64(new Uint8Array(64)) } });
+    await call("PUT", "/v1/keyring", { token: a.token, body: a.keyring(2, { [a.id]: FAKE_BOX }) });
   });
 
   it("cannot publish a record or an ack", async () => {

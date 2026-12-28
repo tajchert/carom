@@ -6,9 +6,12 @@ import deviceIdVectors from "../../protocol/vectors/device_id.json";
 import sealVectors from "../../protocol/vectors/envelope_seal.json";
 import shapeVectors from "../../protocol/vectors/envelope_shape.json";
 import recordVectors from "../../protocol/vectors/record.json";
+import rekeyVectors from "../../protocol/vectors/rekey.json";
 import tokenVectors from "../../protocol/vectors/token.json";
+import { b64decode } from "../src/encoding";
 import { parseEnvelope, verifyEnvelope } from "../src/envelope";
 import { HttpError } from "../src/errors";
+import { rekeySigInput } from "../src/handlers/keyring";
 import { deviceIdFor } from "../src/ids";
 import { parseRecord } from "../src/record";
 import { tokenHash, verifyTokenMac } from "../src/token";
@@ -44,6 +47,12 @@ describe("protocol vectors", () => {
     const v = sealVectors.cases[0]!;
     const tampered = { ...JSON.parse(v.envelope_json), ttl_s: 61 };
     expect(await verifyEnvelope(parseEnvelope(tampered), hex(v.sender_sign_pub_hex))).toBe(false);
+  });
+
+  it("builds the same rekey signature input", () => {
+    const { by, kv, boxes } = rekeyVectors.keyring_put_body;
+    const parsed = new Map(Object.entries(boxes).map(([id, box]) => [id, { epk: b64decode(box.epk)!, ct: b64decode(box.ct)! }]));
+    expect(toHex(rekeySigInput(by, kv, parsed))).toBe(rekeyVectors.sig_input_hex);
   });
 
   it("applies the same shape rules", () => {
