@@ -409,6 +409,8 @@ public actor SyncEngine {
             throw error
         }
         let applied = try await applyKeyring()
+        // SPEC §5.5 step 4: republish our record under K'. Also repeats a publish that failed.
+        await republishIfStale()
         await learnCurrentKeyringMembers(listing: listing)
         await rebuildDirectory(listing: listing, applied: applied)
     }
@@ -449,13 +451,8 @@ public actor SyncEngine {
         persist()
     }
 
-    /// `GET /v1/keyring?have=kv` and install every newer version we can verify (SPEC §5.5).
-    @discardableResult
-    public func checkKeyring() async throws -> Int? {
-        _ = try await applyKeyring()
-        return currentKv
-    }
-
+    /// `GET /v1/keyring?have=kv` and install every newer version we can verify (SPEC §5.5). The
+    /// caller republishes our record.
     private func applyKeyring() async throws -> [Rekey.Opened] {
         guard let have = secrets?.current?.kv else { throw SyncError.notConfigured }
         let versions = try await requireHub().keyring(have: have)
@@ -488,8 +485,6 @@ public actor SyncEngine {
         do { try vault.save(s) } catch { throw SyncError.store("\(error)") }
         secrets = s
         persistImmediately()
-        // SPEC §5.5 step 4: republish our record under K'.
-        try await publishRecord()
         for o in applied { await emit(.keyRotated(kv: o.kv)) }
         return applied
     }
@@ -614,11 +609,16 @@ public actor SyncEngine {
         persist()
     }
 
-    /// Republishes our record when the last one published advertised other `caps` (the first
-    /// launch after an upgrade). `startRealtime` calls it; it does nothing when the record is current.
-    public func publishRecordIfCapsChanged() async throws {
-        guard isConfigured, state.publishedCaps != config.caps else { return }
-        try await publishRecord()
+    /// Republishes our record when the Hub's copy differs from it: a publish failed after a rename,
+    /// a receive rule or a new key, or an upgrade changed the `caps`. A failure is repeated with
+    /// the next refresh or outbox flush.
+    private func republishIfStale() async {
+        guard isConfigured, let kv = currentKv, state.publishedRecord != recordContent(kv: kv) else { return }
+        do { try await publishRecord() } catch { log.error("record not published") }
+    }
+
+    private func recordContent(kv: Int) -> PublishedRecord {
+        PublishedRecord(kv: kv, name: state.deviceName, receive: receiveRules, caps: config.caps)
     }
 
     private func ownRecord(updated: Int) throws -> DeviceRecord {
@@ -633,10 +633,11 @@ public actor SyncEngine {
         guard let s = secrets, let key = s.current else { throw SyncError.notConfigured }
         let updated = max(clock(), state.recordUpdated + 1)
         let record = try ownRecord(updated: updated)
+        let content = recordContent(kv: key.kv)
         let sealed = RecordCodec.seal(record, groupKey: key.key, kv: key.kv, signSk: s.signSk, random: random)
         try await requireHub().putRecord(sealed)
         state.recordUpdated = max(state.recordUpdated, updated)
-        state.publishedCaps = config.caps
+        state.publishedRecord = content
         persist()
     }
 
@@ -712,7 +713,7 @@ public actor SyncEngine {
         return (msgId, await deliver(msgId: msgId))
     }
 
-    /// Retries queued messages that are due. Call on reconnect, on a timer, and after wake.
+    /// Retries queued messages that are due, and a record publish that failed. Call on reconnect, on a timer, and after wake.
     @discardableResult
     public func flushOutbox() async -> [SendOutcome] {
         await flushOutbox(ignoringBackoff: false)
@@ -730,6 +731,7 @@ public actor SyncEngine {
             outcomes.append(outcome)
             if outcome == .queued { break }  // still offline: keep the order, try later
         }
+        await republishIfStale()
         return outcomes
     }
 
@@ -929,8 +931,6 @@ public actor SyncEngine {
             for await event in ws.events { await self?.handle(event) }
         }
         await ws.start()
-        // After an upgrade the Hub still lists the V1 caps; tell the phones about the new types.
-        Task { [weak self] in _ = try? await self?.publishRecordIfCapsChanged() }
         return ws
     }
 

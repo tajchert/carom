@@ -64,6 +64,45 @@ struct RecoveryTests {
         #expect(await waitUntil { await mac.engine.outbox.isEmpty })
         await mac.engine.stopRealtime()
     }
+
+    // MARK: Own record
+
+    @Test("a rename or receive rule whose publish failed is published later, once")
+    func republishesSettings() async throws {
+        let (hub, mac, phone) = try await pairedDevices()
+        await hub.fail(.putRecord, [offline, offline])
+        await #expect(throws: HubError.self) { try await mac.engine.rename("Studio") }
+        await #expect(throws: HubError.self) { try await mac.engine.setReceiveRule(nil, for: .clipboardSet) }
+
+        let before = await hub.recordPuts
+        await mac.engine.handle(.connected)
+        await mac.engine.flushOutbox()
+        #expect(await hub.recordPuts == before + 1)
+        try await phone.engine.refreshDirectory()
+        let record = try #require(await phone.engine.directory.first?.record)
+        #expect(record.name == "Studio")
+        #expect(record.receive[MessageType.clipboardSet.rawValue] == nil)
+    }
+
+    @Test("a failed publish after a rekey keeps the refresh going and is repeated")
+    func republishesUnderNewKey() async throws {
+        let (hub, mac, phone) = try await pairedDevices()
+        let laptop = await TestDevice.make("Laptop", hub: hub)
+        try await pair(laptop, via: mac)
+        try await phone.engine.refreshDirectory()
+        try await mac.engine.revoke(deviceId: await laptop.id)
+
+        await hub.fail(.putRecord, [offline])
+        try await phone.engine.refreshDirectory()
+        #expect(await phone.recorder.events.contains(.keyRotated(kv: 2)))
+        #expect(await phone.recorder.events.contains(.deviceRemoved(name: "Laptop", by: "Mac")))
+        try await mac.engine.refreshDirectory()
+        #expect(await mac.engine.directory.first?.kv == 1)
+
+        try await phone.engine.refreshDirectory()
+        try await mac.engine.refreshDirectory()
+        #expect(await mac.engine.directory.first?.kv == 2)
+    }
 }
 
 /// A connection whose first pong arrives only after `open()`.

@@ -89,6 +89,22 @@ public struct PendingRemoval: Sendable, Equatable, Codable {
     }
 }
 
+/// What the record the Hub holds for this device says, apart from its timestamp. When it differs
+/// from the current settings or key, the record has to be published again.
+public struct PublishedRecord: Sendable, Equatable, Codable {
+    public var kv: Int
+    public var name: String
+    public var receive: [String: ReceiveRule]
+    public var caps: [String]
+
+    public init(kv: Int, name: String, receive: [String: ReceiveRule], caps: [String]) {
+        self.kv = kv
+        self.name = name
+        self.receive = receive
+        self.caps = caps
+    }
+}
+
 /// Everything non-secret the sync engine persists (Application Support, excluded from backup).
 public struct SyncState: Sendable, Equatable, Codable {
     public var hubURL: String?
@@ -128,15 +144,15 @@ public struct SyncState: Sendable, Equatable, Codable {
     /// Whether the V2 types were added to `receive` once (a device that wrote its rules before V2
     /// has none of them). After that, removing one is the user's choice.
     public var receiveV2Merged = false
-    /// The `caps` of the last record we published, so an upgrade republishes the record once.
-    public var publishedCaps: [String]?
+    /// The last record the Hub accepted from us. Nil (state from an older build) republishes once.
+    public var publishedRecord: PublishedRecord?
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case hubURL, deviceId, deviceName, receive, recordUpdated, directory, listedIds, lastUpdated, rekeyMembers,
              rekeyBy, seen, sent, received, outbox, lastClipboardTs, lastMsgId, pendingRemovals, settings,
-             signPubCache, receiveV2Merged, publishedCaps
+             signPubCache, receiveV2Merged, publishedRecord
     }
 
     /// Every field is optional on disk, so state written by an older build still loads.
@@ -162,7 +178,7 @@ public struct SyncState: Sendable, Equatable, Codable {
         settings = try c.decodeIfPresent([String: JSON].self, forKey: .settings) ?? [:]
         signPubCache = try c.decodeIfPresent([String: CachedSigner].self, forKey: .signPubCache) ?? [:]
         receiveV2Merged = try c.decodeIfPresent(Bool.self, forKey: .receiveV2Merged) ?? false
-        publishedCaps = try c.decodeIfPresent([String].self, forKey: .publishedCaps)
+        publishedRecord = try c.decodeIfPresent(PublishedRecord.self, forKey: .publishedRecord)
     }
 
     /// Drops expired seen ids and message references.

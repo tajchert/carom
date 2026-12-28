@@ -19,7 +19,7 @@ struct UpgradeTests {
         var old = try #require(mac.state.load())
         old.receive = [MessageType.clipboardSet.rawValue: .everyone]  // the user turned notifications off
         old.receiveV2Merged = false
-        old.publishedCaps = nil
+        old.publishedRecord = nil
         mac.state.save(old)
         let engine = SyncEngine(configuration: SyncConfiguration(deviceName: "Mac"), secrets: mac.secrets,
                                 state: mac.state, hub: hub.factory)
@@ -47,13 +47,13 @@ struct UpgradeTests {
         #expect(await again.receiveRules[MessageType.mediaState.rawValue] == nil)
     }
 
-    @Test("the record is republished once when the advertised caps changed")
+    @Test("the record is republished once when the published one is not known")
     func republishesOnce() async throws {
         let (hub, phone, engine, _) = try await upgradedMac()
         let before = await hub.recordPuts
-        try await engine.publishRecordIfCapsChanged()
+        try await engine.refreshDirectory()
         #expect(await hub.recordPuts == before + 1)
-        try await engine.publishRecordIfCapsChanged()
+        try await engine.refreshDirectory()
         #expect(await hub.recordPuts == before + 1)
 
         // The phone now sees the Mac accepting media.state, so its state reaches the Mac.
@@ -77,7 +77,7 @@ struct UpgradeTests {
         let mac = await TestDevice.make("Mac", hub: hub)
         try await mac.engine.setup(hubURL: hubURL, setupToken: hub.setupToken)
         let before = await hub.recordPuts
-        try await mac.engine.publishRecordIfCapsChanged()
+        try await mac.engine.refreshDirectory()
         #expect(await hub.recordPuts == before)
     }
 }
