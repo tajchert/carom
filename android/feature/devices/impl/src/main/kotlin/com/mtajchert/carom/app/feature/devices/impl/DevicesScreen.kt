@@ -39,6 +39,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.produceState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -76,6 +81,7 @@ fun DevicesScreen(onBack: () -> Unit, viewModel: DevicesViewModel = hiltViewMode
     LaunchedEffect(state.left) { if (state.left) onBack() }
     DevicesContent(
         state = state,
+        now = rememberNow(),
         actions = DevicesActions(
             onBack = onBack,
             onRename = viewModel::rename,
@@ -84,6 +90,21 @@ fun DevicesScreen(onBack: () -> Unit, viewModel: DevicesViewModel = hiltViewMode
             onMessageShown = viewModel::messageShown,
         ),
     )
+}
+
+/** The current time, refreshed each minute while the screen is visible so "Last seen" stays true. */
+@Composable
+internal fun rememberNow(clock: () -> Long = System::currentTimeMillis): Long {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val now by produceState(clock(), lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = clock()
+                delay(60_000)
+            }
+        }
+    }
+    return now
 }
 
 @Composable
