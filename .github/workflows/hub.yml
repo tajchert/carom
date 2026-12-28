@@ -1,0 +1,47 @@
+name: Hub and protocol
+
+on:
+  pull_request:
+    paths:
+      - 'hub/**'
+      - 'protocol/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/hub.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'hub/**'
+      - 'protocol/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/hub.yml'
+
+concurrency:
+  group: hub-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      # Once, at the root: the workspaces share one install.
+      - run: npm ci
+      - name: Hub typecheck and tests
+        working-directory: hub
+        run: |
+          npm run typecheck
+          npm test
+      - name: Protocol tests
+        working-directory: protocol/ts
+        run: npm test
