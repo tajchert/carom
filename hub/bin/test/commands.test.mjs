@@ -5,7 +5,7 @@ import { CliError } from '../lib/errors.mjs';
 import { readState, writeState } from '../lib/state.mjs';
 import { readFileSync } from 'node:fs';
 import { statePath } from '../lib/state.mjs';
-import { INFO, SAMPLE_OUTPUT, exists, fakeFetch, fakeWrangler, jsonResponse, makeDeps, useTempHome } from './helpers.mjs';
+import { INFO, exists, fakeFetch, fakeWrangler, jsonResponse, makeDeps, useTempHome } from './helpers.mjs';
 
 const URL_ = 'https://carom-hub.my-sub.workers.dev';
 const opts = (extra = {}) => ({ name: 'carom-hub', jurisdiction: null, url: null, yes: false, newToken: false, noOpen: false, ...extra });
@@ -127,26 +127,26 @@ describe('deploy', () => {
   });
 
   test('deletes the secrets file when wrangler exits non-zero', async () => {
-    const wrangler = fakeWrangler({ deployResult: { code: 1, output: 'X [ERROR] nope' } });
+    const wrangler = fakeWrangler({ deployResult: { code: 1, urls: [], error: 'nope' } });
     await assert.rejects(deploy(makeDeps({ wrangler }), opts()), /wrangler deploy failed \(exit code 1\)/);
     assert.equal(exists(wrangler.calls.deploys[0].secretsFile), false);
     assert.equal(await readState('carom-hub'), null);
   });
 
   test('takes the URL from the output-file targets', async () => {
-    const wrangler = fakeWrangler({ deployResult: { code: 0, urls: ['https://carom-hub.other.workers.dev'], output: '' } });
+    const wrangler = fakeWrangler({ deployResult: { code: 0, urls: ['https://carom-hub.other.workers.dev'], error: '' } });
     await deploy(makeDeps({ wrangler }), opts());
     assert.equal((await readState('carom-hub')).hubUrl, 'https://carom-hub.other.workers.dev');
   });
 
   test('explains how to register a workers.dev subdomain', async () => {
-    const output = 'X [ERROR] You need to register a workers.dev subdomain before publishing to workers.dev';
-    const wrangler = fakeWrangler({ deployResult: { code: 1, output } });
+    const error = 'You can either deploy your worker to one or more routes, or register a workers.dev subdomain here:\nhttps://dash.cloudflare.com/abc/workers/onboarding';
+    const wrangler = fakeWrangler({ deployResult: { code: 1, urls: [], error } });
     await assert.rejects(deploy(makeDeps({ wrangler }), opts()), (e) => e instanceof CliError && /register|Subdomain/.test(e.message) && e.exitCode === 1);
   });
 
   test('errors when the URL cannot be found in a successful deploy', async () => {
-    const wrangler = fakeWrangler({ deployResult: { code: 0, output: 'Deployed.' } });
+    const wrangler = fakeWrangler({ deployResult: { code: 0, urls: [], error: '' } });
     await assert.rejects(deploy(makeDeps({ wrangler }), opts()), /no workers\.dev URL/);
   });
 
@@ -335,7 +335,7 @@ describe('reset', () => {
 
   test('a failed deploy keeps the new token and explains how to retry', async () => {
     await writeState('carom-hub', saved);
-    const wrangler = fakeWrangler({ deployResult: { code: 1, output: 'X [ERROR] nope' } });
+    const wrangler = fakeWrangler({ deployResult: { code: 1, urls: [], error: 'nope' } });
     await assert.rejects(reset(makeDeps({ wrangler }), opts({ yes: true })), /saved locally[\s\S]*carom-hub reset --name carom-hub/);
     assert.match((await readState('carom-hub')).setupToken, /^[A-Za-z0-9_-]{43}$/);
   });

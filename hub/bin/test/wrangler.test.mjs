@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createWranglerRunner, parseDeployTargets } from '../lib/wrangler.mjs';
+import { createWranglerRunner, parseDeployOutput } from '../lib/wrangler.mjs';
 
 // A fake wrangler entry: records cwd/args, writes .wrangler/tmp like the real one, and emits an output file.
 const FAKE = `
@@ -13,6 +13,10 @@ const args = process.argv.slice(2);
 appendFileSync(process.env.FAKE_LOG, JSON.stringify({ args, cwd: process.cwd(), hasConfig: existsSync('wrangler.jsonc'), hasPkg: existsSync('package.json'), hasSrc: existsSync('src/index.ts'), hasTests: existsSync('src/a.test.ts') }) + '\\n');
 if (args[0] === 'deploy') {
   mkdirSync('.wrangler/tmp', { recursive: true });
+  if (process.env.FAKE_DEPLOY_ERROR) {
+    appendFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, JSON.stringify({ type: 'command-failed', version: 1, message: process.env.FAKE_DEPLOY_ERROR }) + '\\n');
+    process.exit(1);
+  }
   appendFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, JSON.stringify({ type: 'deploy', targets: ['carom-hub.my-sub.workers.dev'] }) + '\\n');
 }
 `;
@@ -84,14 +88,26 @@ test('deploy without a secrets file passes no --secrets-file', async () => {
   }
 });
 
-test('parseDeployTargets reads ND-JSON deploy entries and adds https:// to workers.dev hosts', () => {
+test('a failed deploy returns the message from the output file', async () => {
+  const t = setup();
+  process.env.FAKE_DEPLOY_ERROR = 'register a workers.dev subdomain here:';
+  try {
+    const runner = createWranglerRunner({ pkgDir: t.pkg, wranglerEntry: t.entry });
+    assert.deepEqual(await runner.deploy({ name: 'carom-hub' }), { code: 1, urls: [], error: 'register a workers.dev subdomain here:' });
+  } finally {
+    delete process.env.FAKE_DEPLOY_ERROR;
+    t.cleanup();
+  }
+});
+
+test('parseDeployOutput reads ND-JSON deploy entries and adds https:// to workers.dev hosts', () => {
   const text = [
     JSON.stringify({ type: 'wrangler-session', version: 1 }),
     'not json',
     JSON.stringify({ type: 'deploy', version: 1, targets: ['a.b.workers.dev', 'https://c.d.workers.dev', 'example.com/*'] }),
     '',
   ].join('\n');
-  assert.deepEqual(parseDeployTargets(text), ['https://a.b.workers.dev', 'https://c.d.workers.dev', 'example.com/*']);
+  assert.deepEqual(parseDeployOutput(text), { urls: ['https://a.b.workers.dev', 'https://c.d.workers.dev', 'example.com/*'], error: '' });
 });
 
 test('findExistingHub reports a missing worker and a worker with SETUP_TOKEN', async () => {

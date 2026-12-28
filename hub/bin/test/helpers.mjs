@@ -24,7 +24,7 @@ Current Version ID: 7d1a2c3e-0000-4000-8000-000000000000
 `;
 
 /** Fake wrangler runner. `deploys` records each call, including what the secrets file held. */
-export function fakeWrangler({ loggedIn = true, loginOk = true, deployResult = { code: 0, output: SAMPLE_OUTPUT }, deployError, existing = { exists: false, hubUrl: null }, onDeploy } = {}) {
+export function fakeWrangler({ loggedIn = true, loginOk = true, deployResult = { code: 0, urls: ['https://carom-hub.my-sub.workers.dev'], error: '' }, deployError, existing = { exists: false, hubUrl: null }, onDeploy } = {}) {
   const calls = { login: 0, deploys: [], existing: [] };
   return {
     calls,

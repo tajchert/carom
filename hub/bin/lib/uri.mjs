@@ -14,8 +14,8 @@ const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 const WORKERS_DEV_URL = /https:\/\/([a-z0-9-]+)\.([a-z0-9-]+)\.workers\.dev/gi;
 
 /**
- * Finds the workers.dev URL in `wrangler deploy` output. Prefers the URL of this
- * worker when the output mentions several. Returns null when none is present.
+ * Finds the workers.dev URL among wrangler's deploy targets. Prefers the URL of this
+ * worker when there are several. Returns null when none is present.
  */
 export function detectWorkerUrl(output, workerName) {
   const text = output.replace(ANSI, '');
@@ -24,7 +24,7 @@ export function detectWorkerUrl(output, workerName) {
   return (own ?? urls[0])?.url ?? null;
 }
 
-/** True when wrangler output says the account has no workers.dev subdomain yet. */
+/** True when wrangler's failure message says the account has no workers.dev subdomain yet. */
 export function needsWorkersSubdomain(output) {
   return /workers\.dev subdomain/i.test(output.replace(ANSI, ''));
 }

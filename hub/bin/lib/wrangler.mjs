@@ -29,9 +29,13 @@ async function copyTree(from, to) {
   }
 }
 
-/** Targets from the "deploy" entries of wrangler's ND-JSON output file (WRANGLER_OUTPUT_FILE_PATH). */
-export function parseDeployTargets(ndjson) {
-  const targets = [];
+/**
+ * Deploy targets and the failure message from wrangler's ND-JSON output file
+ * (WRANGLER_OUTPUT_FILE_PATH): its "deploy" and "command-failed" entries.
+ */
+export function parseDeployOutput(ndjson) {
+  const urls = [];
+  let error = '';
   for (const line of ndjson.split('\n')) {
     if (!line.trim()) continue;
     let entry;
@@ -40,20 +44,21 @@ export function parseDeployTargets(ndjson) {
     } catch {
       continue;
     }
+    if (entry?.type === 'command-failed' && typeof entry.message === 'string') error = entry.message;
     if (entry?.type !== 'deploy' || !Array.isArray(entry.targets)) continue;
     for (const target of entry.targets) {
       if (typeof target !== 'string') continue;
-      targets.push(/workers\.dev$/i.test(target) && !/^https?:\/\//i.test(target) ? `https://${target}` : target);
+      urls.push(/workers\.dev$/i.test(target) && !/^https?:\/\//i.test(target) ? `https://${target}` : target);
     }
   }
-  return targets;
+  return { urls, error };
 }
 
 /**
  * Real wrangler runner. The interface the commands depend on is:
  *   isLoggedIn() -> boolean
  *   login() -> boolean
- *   deploy({ name, secretsFile, vars }) -> { code, urls, output }
+ *   deploy({ name, secretsFile, vars }) -> { code, urls, error }   (error is wrangler's failure message, or '')
  *   findExistingHub(name) -> { exists, hubUrl }   (hubUrl is null when it cannot be determined)
  *
  * wrangler is spawned directly (node + its JS entry, no shell, so Windows paths with spaces and
@@ -148,7 +153,8 @@ export function createWranglerRunner({ pkgDir, spawnImpl = spawn, fetchImpl = gl
     },
     /**
      * Runs with inherited stdio so wrangler can prompt (account selection, workers.dev
-     * subdomain registration). The URL comes from wrangler's machine-readable output file.
+     * subdomain registration). The URL and any failure message come from wrangler's
+     * machine-readable output file.
      * `secretsFile` is optional: the setup token is only on disk while the Hub is unclaimed.
      */
     deploy({ name, secretsFile = null, vars = {} }) {
@@ -163,8 +169,7 @@ export function createWranglerRunner({ pkgDir, spawnImpl = spawn, fetchImpl = gl
           stdio: 'inherit',
           env: { ...process.env, WRANGLER_OUTPUT_FILE_PATH: outputFile },
         });
-        const urls = await readFile(outputFile, 'utf8').then(parseDeployTargets, () => []);
-        return { code, urls, output: '' };
+        return { code, ...parseDeployOutput(await readFile(outputFile, 'utf8').catch(() => '')) };
       });
     },
   };

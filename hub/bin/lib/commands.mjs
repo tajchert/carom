@@ -49,10 +49,9 @@ async function deployHub(deps, { name, setupToken, jurisdiction }) {
     ? await withSecretsFile({ SETUP_TOKEN: setupToken }, (secretsFile) => wrangler.deploy({ name, secretsFile, vars }))
     : await wrangler.deploy({ name, vars });
 
-  const output = result.output ?? '';
-  const hubUrl = detectWorkerUrl(`${(result.urls ?? []).join('\n')}\n${output}`, name);
+  const hubUrl = detectWorkerUrl(result.urls.join('\n'), name);
   if (!hubUrl) {
-    if (needsWorkersSubdomain(output)) throw new CliError(SUBDOMAIN_HELP);
+    if (needsWorkersSubdomain(result.error)) throw new CliError(SUBDOMAIN_HELP);
     if (result.code !== 0) throw new CliError(`wrangler deploy failed (exit code ${result.code}). See its output above.`);
     throw new CliError('The deploy succeeded but no workers.dev URL was found in wrangler\'s output. Check the Worker in the Cloudflare dashboard.');
   }
