@@ -141,7 +141,9 @@ sealed interface RekeyResult {
     /** Another device rekeyed first (409); its key was fetched instead. */
     data object Conflict : RekeyResult
     data object NotPaired : RekeyResult
-    data class Failed(val retryable: Boolean) : RekeyResult
+
+    /** [unauthorized]: the Hub answered this very call with 401 `unauthorized` (SPEC §5.4). */
+    data class Failed(val retryable: Boolean, val unauthorized: Boolean = false) : RekeyResult
 }
 
 sealed interface RevokeResult {

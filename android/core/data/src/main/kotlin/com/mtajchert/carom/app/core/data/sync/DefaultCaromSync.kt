@@ -907,9 +907,9 @@ class DefaultCaromSync(
                 checkKeyringLocked(s)
                 return RekeyResult.Conflict
             }
-            return RekeyResult.Failed(retryable = failed(e))
+            return rekeyFailed(e)
         } catch (e: HubException) {
-            return RekeyResult.Failed(retryable = failed(e))
+            return rekeyFailed(e)
         }
         val now = clock.now()
         vault.update { it.withGroupKey(kv, newKey, now).prunedGroupKeys(now) }
@@ -943,11 +943,11 @@ class DefaultCaromSync(
                 log.log("rekeyed_without_self", "kv=$kv")
                 return RekeyResult.Rekeyed(kv)
             } catch (e: HubException.Http) {
-                if (e.code != HubErrorCode.CONFLICT) return RekeyResult.Failed(retryable = failed(e))
+                if (e.code != HubErrorCode.CONFLICT) return rekeyFailed(e)
                 val newer = try {
                     s.client.keyring(have = current.kv).mapNotNull(Rekey::parse)
                 } catch (e: HubException) {
-                    return RekeyResult.Failed(retryable = failed(e))
+                    return rekeyFailed(e)
                 }
                 newer.firstOrNull { it.kv > current.kv && s.identity.deviceId !in it.boxes }?.let {
                     log.log("already_rekeyed_without_self", "kv=${it.kv}")
@@ -956,11 +956,14 @@ class DefaultCaromSync(
                 // Someone else rekeyed first: learn their key (and members), then rekey on top of it.
                 checkKeyringLocked(s)
             } catch (e: HubException) {
-                return RekeyResult.Failed(retryable = failed(e))
+                return rekeyFailed(e)
             }
         }
         return RekeyResult.Conflict
     }
+
+    private suspend fun rekeyFailed(e: HubException): RekeyResult.Failed =
+        RekeyResult.Failed(retryable = failed(e), unauthorized = e is HubException.Http && e.code == HubErrorCode.UNAUTHORIZED)
 
     /** Retries a rekey this device owes after a revocation, until a newer key exists without those devices. */
     private suspend fun retryPendingRekey(s: Session) {
@@ -992,8 +995,9 @@ class DefaultCaromSync(
             // keep a key it never held, and only then deletes itself.
             when (val rekey = rekeyWithoutSelf(s)) {
                 is RekeyResult.Rekeyed, RekeyResult.NotPaired -> Unit
-                // A 401 here means an earlier delete went through and only its answer was lost.
-                is RekeyResult.Failed -> if (!syncState.isRejected()) return RevokeResult.Failed(rekey.retryable)
+                // A 401 here means an earlier delete went through and only its answer was lost. Not read
+                // from the shared rejected state: a concurrent flush can set that while this rekey failed.
+                is RekeyResult.Failed -> if (!rekey.unauthorized) return RevokeResult.Failed(rekey.retryable)
                 RekeyResult.Conflict -> return RevokeResult.Failed(retryable = true)
             }
             // Hooks that talk to the Hub run while the token still works.

@@ -15,6 +15,9 @@ import com.mtajchert.carom.app.core.protocol.RekeyMember
 import com.mtajchert.carom.app.core.protocol.SecureRng
 import com.mtajchert.carom.app.core.testing.hub.FakeHub
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
@@ -551,6 +554,31 @@ class TrustAndRevocationTest {
 
         assertEquals(RevokeResult.RevokedSelf, phone.sync.revoke(phoneId))
         assertLeft(h, phone, phoneId, mac)
+    }
+
+    @Test
+    fun `a 401 from a concurrent send does not let a failed leaving rekey pass`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        h.join(phone, "Mac")
+        val postGate = CompletableDeferred<Unit>().also { phone.postGate = it }
+        val sending = async { phone.sync.send(MessageTypes.CLIPBOARD_SET, clipboard("x")) }
+        runCurrent()
+        val directoryGate = CompletableDeferred<Unit>().also { phone.directoryGate = it }
+        val leaving = async { phone.sync.revoke(phone.id) }
+        runCurrent()
+
+        // The send is refused while the leaving rekey is under way, which then fails on its own.
+        h.hub.failures["POST /v1/messages"] = HubException.Http(401, HubErrorCode.UNAUTHORIZED, null, null)
+        postGate.complete(Unit)
+        sending.await()
+        assertTrue(phone.state.rejected)
+        h.hub.failures["PUT /v1/keyring"] = FakeHub.networkFailure()
+        directoryGate.complete(Unit)
+
+        assertEquals(RevokeResult.Failed(retryable = true), leaving.await())
+        assertFalse(phone.vault.wiped)
+        assertTrue(phone.id in h.hub.activeDeviceIds)
     }
 
     @Test
