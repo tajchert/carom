@@ -27,17 +27,23 @@ public final class CompanionBeacon: NSObject {
 
     public private(set) var state: State = .idle
 
-    @ObservationIgnored private var manager: CBPeripheralManager?
+    @ObservationIgnored private var manager: (any BeaconRadio)?
     @ObservationIgnored private var timeout: Task<Void, Never>?
+    @ObservationIgnored private let makeRadio: @MainActor (CompanionBeacon) -> any BeaconRadio
 
-    override public init() {
+    override public convenience init() {
+        self.init { CBPeripheralManager(delegate: $0, queue: .main) }
+    }
+
+    init(makeRadio: @escaping @MainActor (CompanionBeacon) -> any BeaconRadio) {
+        self.makeRadio = makeRadio
         super.init()
     }
 
     public func start() {
         guard manager == nil else { return }
         state = .starting
-        manager = CBPeripheralManager(delegate: self, queue: .main)
+        manager = makeRadio(self)
     }
 
     public func stop() {
@@ -53,7 +59,7 @@ public final class CompanionBeacon: NSObject {
         state = next
     }
 
-    private func stateChanged(_ bluetooth: CBManagerState) {
+    func stateChanged(_ bluetooth: CBManagerState) {
         guard let manager else { return }
         switch bluetooth {
         case .poweredOn:
@@ -65,12 +71,18 @@ public final class CompanionBeacon: NSObject {
         case .poweredOff: finish(.bluetoothOff)
         case .unauthorized: finish(.unauthorized)
         case .unsupported: finish(.unsupported)
-        case .unknown, .resetting: break
+        case .resetting:
+            // A reset stops advertising; the next `.poweredOn` starts it again.
+            guard case .advertising = state else { return }
+            timeout?.cancel()
+            timeout = nil
+            state = .starting
+        case .unknown: break
         @unknown default: break
         }
     }
 
-    private func advertisingStarted(failed: Bool) {
+    func advertisingStarted(failed: Bool) {
         guard manager != nil, state == .starting else { return }
         if failed {
             finish(.failed)
@@ -85,6 +97,15 @@ public final class CompanionBeacon: NSObject {
         }
     }
 }
+
+/// The part of `CBPeripheralManager` the beacon uses, so tests can stand in for Bluetooth.
+protocol BeaconRadio: AnyObject {
+    var delegate: (any CBPeripheralManagerDelegate)? { get set }
+    func startAdvertising(_ advertisementData: [String: Any]?)
+    func stopAdvertising()
+}
+
+extension CBPeripheralManager: BeaconRadio {}
 
 extension CompanionBeacon: CBPeripheralManagerDelegate {
     // The manager delivers on the main queue (see start()).
