@@ -100,9 +100,17 @@ public struct KeychainSecretStore: SecretStore {
     }
 
     public func deleteAll() throws(SecretStoreError) {
-        // The file-based (login) keychain can delete only one match per call.
-        var status = errSecSuccess
-        while status == errSecSuccess { status = SecItemDelete(baseQuery() as CFDictionary) }
-        guard status == errSecItemNotFound else { throw .keychain(status) }
+        try Self.deleteUntilGone { SecItemDelete(baseQuery() as CFDictionary) }
+    }
+
+    /// The file-based (login) keychain can delete only one match per call. Bounded, in case it
+    /// keeps reporting success without deleting anything.
+    static func deleteUntilGone(_ delete: () -> OSStatus) throws(SecretStoreError) {
+        for _ in 0..<64 {
+            let status = delete()
+            if status == errSecItemNotFound { return }
+            guard status == errSecSuccess else { throw .keychain(status) }
+        }
+        throw .keychain(errSecInternalError)
     }
 }

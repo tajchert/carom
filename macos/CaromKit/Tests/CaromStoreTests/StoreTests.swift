@@ -101,6 +101,24 @@ struct StoreTests {
         #expect(w[kSecValueData as String] as? Data == Data([1]))
     }
 
+    @Test("deleting every Keychain item stops when none is left, and gives up when that never happens")
+    func keychainDeleteIsBounded() throws {
+        var left = 3
+        try KeychainSecretStore.deleteUntilGone {
+            left -= 1
+            return left < 0 ? errSecItemNotFound : errSecSuccess
+        }
+        #expect(left == -1)
+        var calls = 0
+        #expect(throws: SecretStoreError.keychain(errSecInternalError)) {
+            try KeychainSecretStore.deleteUntilGone {
+                calls += 1
+                return errSecSuccess
+            }
+        }
+        #expect(calls == 64)
+    }
+
     /// Touches the real login keychain, so it only runs with CAROM_KEYCHAIN_TESTS=1.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CAROM_KEYCHAIN_TESTS"] == "1"))
     func realKeychainRoundTrip() throws {
