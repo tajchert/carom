@@ -1146,7 +1146,8 @@ public actor SyncEngine {
                 try await rekey(excluding: [selfId])
                 try await requireHub().revoke(deviceId: "self")
             } catch let error as HubError where error.status == 401 {
-                // Already deleted: the answer to an earlier try was lost.
+                // Already deleted: the answer to an earlier try was lost. Any 401 wipes: the Hub no
+                // longer knows this device, so there is nothing left to leave.
             }
             await handleRevoked()
             return
