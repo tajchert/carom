@@ -8,13 +8,7 @@ import androidx.compose.material3.HorizontalDivider
 import com.mtajchert.carom.app.core.designsystem.component.CaromSectionLabel
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Snackbar
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,6 +59,7 @@ import com.mtajchert.carom.app.core.model.DeviceKind
 import com.mtajchert.carom.app.core.model.DeviceSummary
 import com.mtajchert.carom.app.core.protocol.MessageTypes
 import com.mtajchert.carom.app.core.ui.CaromSimpleScreen
+import com.mtajchert.carom.app.core.ui.MessageSnackbar
 
 /** What the device list can ask for; the stateful screen binds these to the ViewModel. */
 class DevicesActions(
@@ -187,23 +182,6 @@ private fun DevicesMessage.text(): Int = when (this) {
     DevicesMessage.NAME_TOO_LONG -> R.string.feature_devices_name_too_long
     DevicesMessage.RULE_SAVED_OFFLINE -> R.string.feature_devices_rule_offline
     DevicesMessage.FAILED -> R.string.feature_devices_failed
-}
-
-/** Stays at the bottom of the screen, wherever it is scrolled, until dismissed. */
-@Composable
-private fun MessageSnackbar(text: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
-    Snackbar(
-        modifier = modifier
-            .navigationBarsPadding()
-            .padding(16.dp)
-            .widthIn(max = 600.dp)
-            .semantics { liveRegion = LiveRegionMode.Polite },
-        action = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.feature_devices_ok), color = MaterialTheme.colorScheme.inversePrimary)
-            }
-        },
-    ) { Text(text) }
 }
 
 @Composable

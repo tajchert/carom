@@ -4,11 +4,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Snackbar
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,7 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -67,6 +61,7 @@ import com.mtajchert.carom.app.feature.notifications.api.CodeForwardingState
 import com.mtajchert.carom.app.core.domain.RenameThisDeviceUseCase
 import com.mtajchert.carom.app.core.model.ActionsFromMac
 import com.mtajchert.carom.app.core.ui.CaromSimpleScreen
+import com.mtajchert.carom.app.core.ui.MessageSnackbar
 
 /**
  * What Settings can ask for. [onOpenNotificationApps] and [onOpenClipboardSettings] open screens
@@ -312,23 +307,6 @@ private fun SettingsMessage.text(): Int = when (this) {
     SettingsMessage.NAME_TOO_LONG -> R.string.feature_settings_name_too_long
     SettingsMessage.LEAVE_FAILED -> R.string.feature_settings_leave_failed
     SettingsMessage.FAILED -> R.string.feature_settings_failed
-}
-
-/** Stays at the bottom of the screen, wherever it is scrolled, until dismissed. */
-@Composable
-private fun MessageSnackbar(text: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
-    Snackbar(
-        modifier = modifier
-            .navigationBarsPadding()
-            .padding(16.dp)
-            .widthIn(max = 600.dp)
-            .semantics { liveRegion = LiveRegionMode.Polite },
-        action = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.feature_settings_ok), color = MaterialTheme.colorScheme.inversePrimary)
-            }
-        },
-    ) { Text(text) }
 }
 
 @Composable
