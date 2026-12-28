@@ -312,7 +312,9 @@ scripts/                 e2e.sh + fake-phone.mjs: the real app against a local H
   "App · N new". Swipe right with two fingers on a card or collapsed group to hide its banner;
   this keeps the notification on the phone, in the menu list, and in Notification Center.
   The native notification is posted at the passive level, so it lands in Notification Center without a second banner. The panel takes the keyboard only while a reply
-  field is open. During a Focus only the native notification posts. The app's buttons and Reply
+  field is open. Release builds don't respect Focus (reading it needs the Communication Notifications
+  entitlement, which they don't carry), so the panel shows during one too; a build with the
+  entitlement posts only the native notification then. The app's buttons and Reply
   (`notification.action@1`) appear only for phones whose caps include it; a card
   shows "Sending…", then the phone's result, or "Phone is asleep — will send when it wakes" after
   30 s. When the phone re-posts a conversation with the user's own reply appended (newest
