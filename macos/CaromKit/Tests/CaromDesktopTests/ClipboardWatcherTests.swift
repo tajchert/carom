@@ -109,9 +109,13 @@ import Testing
     @Test func skipsOversized() {
         let (w, sink) = make()
         defer { w.stop() }
+        var tooLarge: [Int] = []
+        w.onTooLarge = { tooLarge.append($0) }
         copy(String(repeating: "a", count: ClipboardWatcher.maxBytes + 1))
         w.poll()
         #expect(sink.items.isEmpty)
+        #expect(tooLarge == [ClipboardWatcher.maxBytes + 1])
+        #expect(w.read() == .tooLarge(bytes: ClipboardWatcher.maxBytes + 1))
         copy(String(repeating: "a", count: ClipboardWatcher.maxBytes))
         w.poll()
         #expect(sink.items.count == 1)
@@ -139,6 +143,7 @@ import Testing
     @Test func readCurrent() {
         let w = ClipboardWatcher(pasteboard: pb)
         #expect(w.readCurrent() == nil)
+        #expect(w.read() == .empty)
         copy("typed")
         #expect(w.readCurrent() == ClipboardItem(text: "typed", sensitive: false))
         copy("hidden", extra: [ClipboardWatcher.concealedType])
