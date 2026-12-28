@@ -101,8 +101,7 @@ class CaromListenerService : NotificationListenerService() {
         super.onListenerConnected()
         rebind.onConnected()
         scope?.cancel()
-        // A backstop: an uncaught exception in one launched job would otherwise end the process.
-        val onError = CoroutineExceptionHandler { _, e -> Log.i(TAG, "listener_failed ${e.javaClass.simpleName}") }
+        val onError = listenerBackstop { Log.i(TAG, "listener_failed ${it.javaClass.simpleName}") }
         val newScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + onError)
         scope = newScope
         val env = AndroidForwardingEnvironment()
@@ -315,4 +314,13 @@ class ActiveNotificationsBridge @Inject constructor() : ListenerReconnector {
         l.reconnect()
         return true
     }
+}
+
+/**
+ * An uncaught exception in one launched job would otherwise end the process. An [Error] is rethrown:
+ * after an OOM, a live process with a dead forwarder would be worse than a crash.
+ */
+internal fun listenerBackstop(log: (Exception) -> Unit) = CoroutineExceptionHandler { _, e ->
+    if (e !is Exception) throw e
+    log(e)
 }
