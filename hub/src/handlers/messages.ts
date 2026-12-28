@@ -29,6 +29,8 @@ export const MAX_PENDING = 1000;
 /** One WebSocket backlog page (SPEC §7). */
 export const WS_PAGE_MESSAGES = 100;
 export const WS_PAGE_BYTES = 1024 * 1024;
+/** An empty fetch moves the cursor once it is this many seqs behind, so later ones skip those rows. */
+export const IDLE_CURSOR_LAG = 100;
 
 /**
  * Recipients with a live WebSocket right now (SPEC §6). Sockets are tagged with their device id,
@@ -128,6 +130,10 @@ export const fetchMessages: Handler = (call) => {
     }
     items.push(item);
     bytes += item.length;
+  }
+  if (items.length === 0) {
+    const highest = highestSeq(hub.sql);
+    if (highest - caller.cursor >= IDLE_CURSOR_LAG) applyAck(hub, caller, highest, now);
   }
   return new Response(`{"messages":[${items.join(",")}],"more":${more}}`, {
     headers: { "content-type": "application/json" },

@@ -493,4 +493,17 @@ describe("online recipients", () => {
     await socket.closed;
     await expect.poll(async () => (await send(a, { to: [b.id, c.id] })).online).toEqual([]);
   });
+
+  it("an empty fetch moves an idle device past the others' messages, so the next one is cheap", async () => {
+    const { a, b, c } = await trio();
+    await fillQueue(a, [c.id], 300);
+    expect((await inbox(b)).messages).toEqual([]);
+    const again = await measureSql(() => inbox(b));
+    expect(again.rowsRead).toBeLessThan(20);
+    expect(again.rowsWritten).toBe(0);
+    // Nothing is lost, for either device.
+    const { seq } = await send(a, { to: [b.id] });
+    expect((await inbox(b)).messages.map((m: Json) => m.seq)).toEqual([seq]);
+    expect((await inbox(c)).messages).toHaveLength(100);
+  });
 });
