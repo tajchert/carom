@@ -46,9 +46,13 @@ class RoomForwardedKeys @Inject constructor(
     }
 }
 
-/** Forgets every forwarded key when this device leaves its group. */
+/** Forgets every forwarded and filtered key when this device leaves its group. */
 class ClearForwardedKeysOnWipe @Inject constructor(
     private val keys: ForwardedKeys,
+    private val filtered: FilteredKeys,
 ) : WipeHook {
-    override suspend fun beforeWipe(client: HubClient?) = keys.clear()
+    override suspend fun beforeWipe(client: HubClient?) {
+        keys.clear()
+        filtered.clear()
+    }
 }

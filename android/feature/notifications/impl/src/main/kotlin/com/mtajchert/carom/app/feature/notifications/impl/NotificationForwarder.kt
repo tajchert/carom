@@ -65,7 +65,7 @@ class NotificationForwarder(
     private val images: ImageLoader = ImageLoader.None,
     private val uploader: BlobUploader = BlobUploader.None,
     private val activity: ActivitySignal,
-    private val filtered: FilteredKeys = FilteredKeys(),
+    private val filtered: FilteredKeys,
 ) {
     private sealed interface Event {
         class Posted(val key: String, val read: suspend () -> NotificationSnapshot?) : Event
@@ -176,7 +176,7 @@ class NotificationForwarder(
     private suspend fun caughtUpOne(slot: Slot, work: Work.Post) {
         val n = work.read() ?: return
         if (synchronized(lock) { slot.work != null }) return
-        resyncOne(onlyTo = null, n)
+        resyncOne(onlyTo = null, n, requested = false)
     }
 
     private suspend fun handle(event: Event) {
@@ -186,6 +186,7 @@ class NotificationForwarder(
             is Event.Resync -> resynced(event.requester, event.active)
             is Event.CatchUp -> caughtUp(event.active)
             is Event.Reconcile -> event.activeKeys()?.let { active ->
+                filtered.retain(active)
                 for (key in forwarded.all() - active) submit(key, Work.Remove)
             }
         }
@@ -216,9 +217,18 @@ class NotificationForwarder(
         }
     }
 
-    /** Sends a resync copy of [n] to [onlyTo], or to every desktop when null. */
-    private suspend fun resyncOne(onlyTo: Set<String>?, n: NotificationSnapshot) {
-        val admitted = admission(n, resync = true) as? Admission.Admitted ?: return
+    /**
+     * Sends a resync copy of [n] to [onlyTo], or to every desktop when null. [requested]: a desktop
+     * asked for it, unlike the catch-up, which keeps what it skips out of later catch-ups too.
+     */
+    private suspend fun resyncOne(onlyTo: Set<String>?, n: NotificationSnapshot, requested: Boolean = true) {
+        val admitted = when (val a = admission(n, requested)) {
+            is Admission.Admitted -> a
+            is Admission.Skipped -> {
+                if (!requested) filtered.add(n.key)
+                return
+            }
+        }
         // Only the per-app icons: they come from the convergent cache; message-scoped images are skipped.
         val sources = n.imageSources.filterKeys { it.convergent && (!admitted.hide || it == ImageSlot.AppIcon) }
         val encoded = loadImages(n.key, sources)
@@ -237,12 +247,12 @@ class NotificationForwarder(
     }
 
     /** The filters and per-app mode shared by live posts and resync. */
-    private suspend fun admission(n: NotificationSnapshot, resync: Boolean): Admission {
+    private suspend fun admission(n: NotificationSnapshot, requested: Boolean): Admission {
         NotificationFilter.structural(n, env.ownPackage)?.let { return Admission.Skipped(it) }
         val app = apps.recordSeen(n.packageName, n.appLabel, env.now())
         val prefs = preferences.userPreferences.first()
-        // A resync is an explicit request, so "only when the screen is locked" does not apply.
-        val onlyWhenLocked = prefs.forwardOnlyWhenLocked && !resync
+        // A requested resync is explicit, so "only when the screen is locked" does not apply.
+        val onlyWhenLocked = prefs.forwardOnlyWhenLocked && !requested
         val skip = NotificationFilter.policy(
             mode = app.mode,
             paused = prefs.forwardingPaused,
@@ -256,7 +266,7 @@ class NotificationForwarder(
     /** Reads [work] and runs the filters; null when there is nothing to send. Runs on [key]'s worker. */
     private suspend fun admitted(key: String, work: Work.Post): Pending? {
         val n = work.read() ?: return null
-        return when (val a = admission(n, resync = false)) {
+        return when (val a = admission(n, requested = false)) {
             is Admission.Admitted -> {
                 filtered.remove(key)
                 Pending(n, a.label, a.hide)

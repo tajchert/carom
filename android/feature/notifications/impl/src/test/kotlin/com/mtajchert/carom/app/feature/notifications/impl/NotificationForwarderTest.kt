@@ -36,7 +36,7 @@ class NotificationForwarderTest {
     private val apps = FakeNotificationAppsRepository()
     private val prefs = FakeUserPreferencesRepository()
     private val forwardedKeys = FakeForwardedKeys()
-    private val filteredKeys = FilteredKeys()
+    private val filteredKeys = FakeFilteredKeys()
     private val signal = RecordingSignal()
     private var locked = false
     private val logged = mutableListOf<String>()
@@ -797,6 +797,27 @@ class NotificationForwarderTest {
         runCurrent()
         assertEquals(listOf("later", "missed"), fake.sent.map { it.body["key"]!!.jsonPrimitive.content })
         assertTrue(fake.sent.all { it.body["resync"]!!.jsonPrimitive.content.toBoolean() })
+    }
+
+    @Test
+    fun `catch up keeps only when locked, and what it skips stays skipped`() = runTest {
+        prefs.setForwardOnlyWhenLocked(true)
+        fun active() = listOf(NotificationForwarder.Active("k1") { snapshot() })
+        forwarder().catchUp(::active)
+        runCurrent()
+        locked = true
+        forwarder().catchUp(::active)
+        runCurrent()
+        assertTrue(fake.sent.isEmpty())
+    }
+
+    @Test
+    fun `reconcile forgets filtered keys that are no longer showing`() = runTest {
+        filteredKeys.add("gone")
+        filteredKeys.add("showing")
+        forwarder().reconcile { setOf("showing") }
+        runCurrent()
+        assertEquals(setOf("showing"), filteredKeys.all())
     }
 
     @Test

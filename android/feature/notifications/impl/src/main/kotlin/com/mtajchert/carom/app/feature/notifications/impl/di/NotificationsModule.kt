@@ -8,6 +8,8 @@ import com.mtajchert.carom.app.feature.notifications.impl.BlobUploader
 import com.mtajchert.carom.app.feature.notifications.api.CodeForwardingAccess
 import com.mtajchert.carom.app.feature.notifications.impl.ClearForwardedKeysOnWipe
 import com.mtajchert.carom.app.feature.notifications.impl.ClearIconCacheOnWipe
+import com.mtajchert.carom.app.feature.notifications.impl.DataStoreFilteredKeys
+import com.mtajchert.carom.app.feature.notifications.impl.FilteredKeys
 import com.mtajchert.carom.app.feature.notifications.impl.DefaultBlobUploader
 import com.mtajchert.carom.app.feature.notifications.impl.ForwardedKeys
 import com.mtajchert.carom.app.feature.notifications.impl.GroupKeySource
@@ -69,6 +71,9 @@ internal abstract class NotificationsModule {
     @Binds
     @IntoSet
     abstract fun bindsClearForwardedKeysOnWipe(impl: ClearForwardedKeysOnWipe): WipeHook
+
+    @Binds
+    abstract fun bindsFilteredKeys(impl: DataStoreFilteredKeys): FilteredKeys
 
     /** Adds `notification.dismiss@1` to this device's caps and known types. */
     @Binds
