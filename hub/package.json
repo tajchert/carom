@@ -18,9 +18,9 @@
     "deploy": "wrangler deploy",
     "types": "wrangler types src/worker-configuration.d.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p test/tsconfig.json",
-    "test": "vitest run && node --test bin/test/",
+    "test": "vitest run && node --test \"bin/test/*.test.mjs\"",
     "test:worker": "vitest run",
-    "test:cli": "node --test bin/test/"
+    "test:cli": "node --test \"bin/test/*.test.mjs\""
   },
   "engines": {
     "node": ">=22"
