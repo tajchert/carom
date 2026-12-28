@@ -1,5 +1,6 @@
 package com.mtajchert.carom.app.feature.home.impl
 
+import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.android.tools.screenshot.PreviewTest
@@ -43,6 +44,18 @@ fun HomeNotPairedScreenshotTest() = Home(HomeUiState.NotPaired)
 fun HomePairedScreenshotTest() = Home(paired)
 
 @PreviewTest
+@Preview(
+    name = "Dark",
+    showBackground = true,
+    widthDp = 412,
+    heightDp = 892,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    apiLevel = 36,
+)
+@Composable
+fun HomePairedDarkScreenshotTest() = Home(paired)
+
+@PreviewTest
 @LargeFontPreview
 @Composable
 fun HomePairedLargeFontScreenshotTest() = Home(paired.copy(connection = ConnectionStatus.OFFLINE))
@@ -71,3 +84,25 @@ fun HomePairAgainScreenshotTest() = Home(
 @Preview(name = "Phone", showBackground = true, widthDp = 412, heightDp = 892, apiLevel = 36)
 @Composable
 fun HomePausedScreenshotTest() = Home(paired.copy(paused = true))
+
+@PreviewTest
+@Preview(name = "Phone", showBackground = true, widthDp = 412, heightDp = 892, apiLevel = 36)
+@Preview(
+    name = "Dark",
+    showBackground = true,
+    widthDp = 412,
+    heightDp = 892,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    apiLevel = 36,
+)
+@Composable
+fun HomeStackedProblemsScreenshotTest() = Home(
+    paired.copy(
+        connection = ConnectionStatus.OFFLINE,
+        banners = listOf(
+            HomeBanner.ClockOff(minutes = 12, ahead = true),
+            HomeBanner.NotificationAccess,
+            HomeBanner.DeviceRemoved(paired.recent[1]),
+        ),
+    ),
+)

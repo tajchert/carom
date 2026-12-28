@@ -243,43 +243,47 @@ private fun Paired(state: HomeUiState.Paired, actions: HomeActions, now: Long) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        state.banners.filterNot { it is HomeBanner.DeviceRemoved }.forEach { banner ->
-            when (banner) {
-                HomeBanner.PairAgain -> Banner(
-                    icon = Icons.Outlined.ErrorOutline,
-                    text = stringResource(R.string.feature_home_banner_pair_again),
-                    action = stringResource(R.string.feature_home_banner_pair_again_action),
-                    onAction = { confirmPairAgain = true },
-                    error = true,
-                )
-                HomeBanner.NotificationAccess -> Banner(
-                    icon = Icons.Outlined.Info,
-                    text = stringResource(R.string.feature_home_banner_notification_access),
-                    action = stringResource(R.string.feature_home_banner_notification_access_action),
-                    onAction = actions.onOpenNotificationAccess,
-                )
-                is HomeBanner.ClockOff -> Banner(
-                    icon = Icons.Outlined.ErrorOutline,
-                    text = pluralStringResource(
-                        if (banner.ahead) R.plurals.feature_home_banner_clock_ahead else R.plurals.feature_home_banner_clock_behind,
-                        banner.minutes.toInt(),
-                        banner.minutes,
-                    ),
-                    action = stringResource(R.string.feature_home_banner_clock_action),
-                    onAction = actions.onOpenDateSettings,
-                    error = true,
-                )
-                is HomeBanner.DeviceRemoved -> Unit
+        if (state.banners.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.banners.filterNot { it is HomeBanner.DeviceRemoved }.forEach { banner ->
+                when (banner) {
+                    HomeBanner.PairAgain -> Banner(
+                        icon = Icons.Outlined.ErrorOutline,
+                        text = stringResource(R.string.feature_home_banner_pair_again),
+                        action = stringResource(R.string.feature_home_banner_pair_again_action),
+                        onAction = { confirmPairAgain = true },
+                        error = true,
+                    )
+                    HomeBanner.NotificationAccess -> Banner(
+                        icon = Icons.Outlined.Info,
+                        text = stringResource(R.string.feature_home_banner_notification_access),
+                        action = stringResource(R.string.feature_home_banner_notification_access_action),
+                        onAction = actions.onOpenNotificationAccess,
+                    )
+                    is HomeBanner.ClockOff -> Banner(
+                        icon = Icons.Outlined.ErrorOutline,
+                        text = pluralStringResource(
+                            if (banner.ahead) R.plurals.feature_home_banner_clock_ahead else R.plurals.feature_home_banner_clock_behind,
+                            banner.minutes.toInt(),
+                            banner.minutes,
+                        ),
+                        action = stringResource(R.string.feature_home_banner_clock_action),
+                        onAction = actions.onOpenDateSettings,
+                        error = true,
+                    )
+                    is HomeBanner.DeviceRemoved -> Unit
+                }
             }
-        }
-        val removals = state.banners.filterIsInstance<HomeBanner.DeviceRemoved>()
-        if (removals.isNotEmpty()) {
-            Banner(
-                icon = Icons.Outlined.Info,
-                text = removals.map { removalText(it.item) }.joinToString("\n"),
-                action = stringResource(R.string.feature_home_banner_dismiss),
-                onAction = actions.onDismissNotices,
-            )
+            val removals = state.banners.filterIsInstance<HomeBanner.DeviceRemoved>()
+            if (removals.isNotEmpty()) {
+                Banner(
+                    icon = Icons.Outlined.Info,
+                    text = removals.map { removalText(it.item) }.joinToString("\n"),
+                    action = stringResource(R.string.feature_home_banner_dismiss),
+                    onAction = actions.onDismissNotices,
+                )
+            }
+            }
         }
         StatusCard(state, now, actions.onResume)
         if (!mustPairAgain) {
@@ -558,10 +562,13 @@ private fun Banner(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
     ) {
-        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = if (action == null) 12.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(text, style = MaterialTheme.typography.bodyMedium)
+            Column(Modifier.weight(1f)) {
+                Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = 8.dp))
                 if (action != null) {
                     TextButton(onClick = onAction, modifier = Modifier.align(Alignment.End)) {
                         Text(action, color = content)
