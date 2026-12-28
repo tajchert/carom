@@ -17,7 +17,7 @@ import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
-internal object SecurityModule {
+object SecurityModule {
 
     /** `noBackupFilesDir` is excluded from Auto Backup and device transfer by the platform itself. */
     @Provides
