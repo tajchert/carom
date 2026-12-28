@@ -100,7 +100,9 @@ public struct KeychainSecretStore: SecretStore {
     }
 
     public func deleteAll() throws(SecretStoreError) {
-        let status = SecItemDelete(baseQuery() as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw .keychain(status) }
+        // The file-based (login) keychain can delete only one match per call.
+        var status = errSecSuccess
+        while status == errSecSuccess { status = SecItemDelete(baseQuery() as CFDictionary) }
+        guard status == errSecItemNotFound else { throw .keychain(status) }
     }
 }

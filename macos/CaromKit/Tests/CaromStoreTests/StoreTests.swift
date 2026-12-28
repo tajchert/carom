@@ -113,5 +113,10 @@ struct StoreTests {
         #expect(try store.read("a") == Data([4]))
         try store.delete("a")
         #expect(try store.read("a") == nil)
+        try store.write("a", Data([1]))
+        try store.write("b", Data([2]))
+        try store.deleteAll()
+        #expect(try store.read("a") == nil)
+        #expect(try store.read("b") == nil)
     }
 }
