@@ -197,14 +197,17 @@ enum CodeInput {
         return URL(dataRepresentation: data, relativeTo: nil)
     }
 
-    /// Shows an Open panel for an image and decodes it.
-    @MainActor static func openImage() async -> Result? {
+    /// Shows an Open panel for an image. Modal, so call it straight from a button action.
+    @MainActor static func chooseImage() -> URL? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         panel.message = "Choose a screenshot or photo of the QR code."
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        return await detached({ uri(fromFile: url) }).map(Result.uri) ?? .noCode
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    @MainActor static func read(file url: URL) async -> Result {
+        await detached({ uri(fromFile: url) }).map(Result.uri) ?? .noCode
     }
 }
 

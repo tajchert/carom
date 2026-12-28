@@ -220,6 +220,7 @@ private struct ConnectStep: View {
     @State private var error: String?
     @State private var working = false
     @State private var dropTargeted = false
+    @State private var decoding = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -270,7 +271,8 @@ private struct ConnectStep: View {
                 Text("Drop a QR code image here")
                     .font(.callout.weight(.medium))
                 HStack(spacing: 8) {
-                    Button("Open Image…") { Task { handle(await CodeInput.openImage()) } }
+                    Button("Open Image…", action: openImage)
+                        .disabled(decoding)
                     PasteButton(supportedContentTypes: [.plainText, .image, .fileURL]) { providers in
                         Task { handle(await CodeInput.read(providers)) }
                     }
@@ -303,6 +305,15 @@ private struct ConnectStep: View {
             error = UserMessages.noQRInImage
         case nil:
             break
+        }
+    }
+
+    private func openImage() {
+        guard let url = CodeInput.chooseImage() else { return }
+        decoding = true
+        Task {
+            defer { decoding = false }
+            handle(await CodeInput.read(file: url))
         }
     }
 

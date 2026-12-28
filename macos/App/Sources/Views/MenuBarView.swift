@@ -110,7 +110,7 @@ struct MenuBarView: View {
             return Status(symbol: "circle.dashed", tint: .secondary,
                           text: statusWhenNotReady)
         }
-        if model.preferences.paused {
+        if model.preferences.paused, model.connection != .stopped {
             return Status(symbol: "pause.circle.fill", tint: .statusAmber,
                           text: "Paused · notifications stay on phone")
         }
@@ -368,7 +368,11 @@ private struct NotificationRow: View {
             if let code = item.code {
                 Button("Copy Code") { model.copy(code, sensitive: true) }
             }
+            if let text = item.text, !text.isEmpty {
+                Button("Copy Text") { model.copy(text, sensitive: false) }
+            }
             Button("Dismiss on Phone") { Task { await model.dismissOnPhone(item) } }
+            muteButton
         }
         .contextMenu {
             if let link = item.webLink {
@@ -382,9 +386,13 @@ private struct NotificationRow: View {
             }
             Button("Dismiss on Phone") { Task { await model.dismissOnPhone(item) } }
             Divider()
-            Button(model.preferences.isMuted(item.appId) ? "Unmute \(item.appName)" : "Mute \(item.appName)") {
-                model.setMuted(item.appId, !model.preferences.isMuted(item.appId))
-            }
+            muteButton
+        }
+    }
+
+    private var muteButton: some View {
+        Button(model.preferences.isMuted(item.appId) ? "Unmute \(item.appName)" : "Mute \(item.appName)") {
+            model.setMuted(item.appId, !model.preferences.isMuted(item.appId))
         }
     }
 
