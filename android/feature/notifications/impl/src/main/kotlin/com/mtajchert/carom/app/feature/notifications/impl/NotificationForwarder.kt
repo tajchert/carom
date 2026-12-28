@@ -489,7 +489,9 @@ class NotificationForwarder(
             fetchJob = scope.launch {
                 try {
                     sync.fetchMessages()
-                } catch (e: VaultUnavailableException) {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
                     // An uncaught exception here would end the process; the next send fetches again.
                     env.log("fetch_failed", e.javaClass.simpleName)
                 }

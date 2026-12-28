@@ -7,6 +7,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.mtajchert.carom.app.feature.notifications.impl.actions.ActiveCallTracker
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -100,7 +101,9 @@ class CaromListenerService : NotificationListenerService() {
         super.onListenerConnected()
         rebind.onConnected()
         scope?.cancel()
-        val newScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // A backstop: an uncaught exception in one launched job would otherwise end the process.
+        val onError = CoroutineExceptionHandler { _, e -> Log.i(TAG, "listener_failed ${e.javaClass.simpleName}") }
+        val newScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + onError)
         scope = newScope
         val env = AndroidForwardingEnvironment()
         val f = forwarderFactory.create(newScope, env)

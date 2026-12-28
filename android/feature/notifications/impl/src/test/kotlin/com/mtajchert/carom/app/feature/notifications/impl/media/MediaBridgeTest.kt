@@ -166,6 +166,20 @@ class MediaBridgeTest {
     }
 
     @Test
+    fun `an io error neither crashes nor stops the bridge`() = runTest {
+        val session = FakeMediaSession().also { h.source.sessions[1] = it }
+        h.uploader.failNext = java.io.IOException("disk full")
+        val bridge = h.start(this)
+        bridge.onPosted(h.sbn(1))
+        settle()
+        assertTrue(h.sync.sent.isEmpty())
+
+        session.change()
+        settle()
+        assertEquals(ART_REF, h.states().single().art)
+    }
+
+    @Test
     fun `art of the same track is reused for an hour and uploaded again after`() = runTest {
         val session = FakeMediaSession().also { h.source.sessions[1] = it }
         val bridge = h.start(this)

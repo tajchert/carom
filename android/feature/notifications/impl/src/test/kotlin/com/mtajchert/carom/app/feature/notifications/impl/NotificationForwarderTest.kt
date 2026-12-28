@@ -880,6 +880,15 @@ class NotificationForwarderTest {
     }
 
     @Test
+    fun `a fetch after a send that fails with an io error does not crash`() = runTest {
+        sync.failFetch = java.io.IOException("disk full")
+        forwarder().onPosted("k1") { snapshot() }
+        runCurrent()
+        assertEquals(1, fake.sent.size)
+        assertEquals(listOf("fetch_failed IOException"), logged)
+    }
+
+    @Test
     fun `a removal that did not go out keeps the key so reconcile sends it again`() = runTest {
         val f = forwarder()
         f.onPosted("k1") { snapshot() }
