@@ -1,13 +1,13 @@
 // Keyring (SPEC §5.5): serialized group-key versions with per-device boxes.
 
 import { callerOf, ok, stillActiveCaller, type Handler } from "../call";
+import { U32_MAX } from "../encoding";
 import { HttpError, badRequest } from "../errors";
 import { DEVICE_ID } from "../ids";
 import { broadcastDir } from "../sockets";
 import { insertKeyring, keyringAfter, latestKv } from "../store/keyring";
 import { expectB64, expectInt, expectKeys, expectObject, expectString, parseIntParam, readJson } from "../validate";
 
-const U32_MAX = 0xffff_ffff;
 const MAX_BOXES = 64;
 /** A boxed 32-byte group key plus the AEAD tag; a little headroom for future formats. */
 const MAX_BOX_CT_BYTES = 256;

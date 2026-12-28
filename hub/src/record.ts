@@ -1,7 +1,7 @@
 // Sealed device record (SPEC §5.1). The Hub stores it opaquely after a shape and signature check.
 
 import { verifyEd25519 } from "./crypto";
-import { u64, utf8 } from "./encoding";
+import { U32_MAX, u64, utf8 } from "./encoding";
 import { badRequest, HttpError } from "./errors";
 import { DEVICE_ID } from "./ids";
 import { sealAad, sealSigInput } from "./seal";
@@ -26,7 +26,7 @@ export async function parseRecord(raw: unknown, caller: string, signPub: Uint8Ar
   const id = expectString(obj.id, "record.id", DEVICE_ID);
   if (id !== caller) throw new HttpError("forbidden", "record.id must be the calling device");
   const updated = expectInt(obj.updated, "record.updated", 0, Number.MAX_SAFE_INTEGER);
-  const kv = expectInt(obj.kv, "record.kv", 1, 0xffff_ffff);
+  const kv = expectInt(obj.kv, "record.kv", 1, U32_MAX);
   const salt = expectB64(obj.salt, "record.salt", 32);
   const ct = expectB64(obj.ct, "record.ct", [16, MAX_RECORD_CT_BYTES]);
   const sig = expectB64(obj.sig, "record.sig", 64);

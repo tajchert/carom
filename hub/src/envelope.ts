@@ -1,7 +1,7 @@
 // Envelope validation and signature input (SPEC §3).
 
 import { verifyEd25519 } from "./crypto";
-import { concat, lp, u64, utf8 } from "./encoding";
+import { U32_MAX, concat, lp, u64, utf8 } from "./encoding";
 import { HttpError, badRequest } from "./errors";
 import { DEVICE_ID, UUID_V7 } from "./ids";
 import { sealAad, sealSigInput } from "./seal";
@@ -14,7 +14,6 @@ export const MIN_TTL_S = 60;
 export const MAX_TTL_S = 604_800;
 export const MAX_RECIPIENTS = 32;
 const AEAD_TAG_BYTES = 16;
-const U32_MAX = 0xffff_ffff;
 
 export interface Envelope {
   v: 1;

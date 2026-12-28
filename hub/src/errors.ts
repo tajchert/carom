@@ -9,7 +9,7 @@ export type ErrorCode =
   | "gone"
   | "too_large"
   | "rate_limited"
-  // Not in SPEC §6: the Hub cannot serve requests at all (missing or weak SETUP_TOKEN,
+  // The Hub cannot serve requests at all (missing or weak SETUP_TOKEN,
   // invalid HUB_JURISDICTION) or hit an unexpected failure.
   | "unavailable"
   | "internal";

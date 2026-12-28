@@ -2,6 +2,8 @@
 
 const encoder = new TextEncoder();
 
+export const U32_MAX = 0xffff_ffff;
+
 export function utf8(text: string): Uint8Array {
   return encoder.encode(text);
 }
