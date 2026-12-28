@@ -248,9 +248,8 @@ final class AppModel {
     /// The production graph: Keychain secrets, a JSON state file in Application Support and the
     /// URLSession Hub client.
     static func live(launch: LaunchOptions = .current) -> AppModel {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
         var config = SyncConfiguration(deviceName: defaultDeviceName)
-        config.appVersion = version
+        config.appVersion = bundleVersion
         let folder = launch.appFolder
         let state: any StateStore = (try? JSONFileStateStore.applicationSupport(appFolder: folder))
             ?? JSONFileStateStore(url: URL.applicationSupportDirectory.appending(path: "\(folder)/state.json"))
@@ -291,7 +290,9 @@ final class AppModel {
 
     var phones: [DirectoryEntry] { directory.filter { $0.record.kind == .phone } }
 
-    var appVersion: String {
+    var appVersion: String { Self.bundleVersion }
+
+    private static var bundleVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
     }
 
@@ -1054,8 +1055,6 @@ final class AppModel {
         watcherRunning = shouldRun
         if shouldRun { clipboard.start() } else { clipboard.stop() }
     }
-
-    var isWatchingClipboard: Bool { watcherRunning }
 
     private func registerHotkey() {
         do {

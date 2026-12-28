@@ -26,9 +26,10 @@ struct MenuBarView: View {
                 NowPlayingSection()
                 ActivityList()
             } else if model.phase == .onboarding {
-                notSetUp
+                setupPrompt(symbol: "arrow.left.arrow.right.circle", text: "Carom isn't set up yet.",
+                            button: "Set Up…")
             } else if case .keysUnavailable = model.phase {
-                keysUnavailable
+                setupPrompt(symbol: "key.slash", text: "Carom can't read its keys.", button: "Details…")
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 80)
@@ -110,7 +111,7 @@ struct MenuBarView: View {
                           text: statusWhenNotReady)
         }
         if model.preferences.paused {
-            return Status(symbol: "pause.circle.fill", tint: Color(red: 0.91, green: 0.69, blue: 0.29),
+            return Status(symbol: "pause.circle.fill", tint: .statusAmber,
                           text: "Paused · notifications stay on phone")
         }
         let host = model.hubHost.isEmpty ? "" : " · \(model.hubHost)"
@@ -129,28 +130,14 @@ struct MenuBarView: View {
         }
     }
 
-    private var keysUnavailable: some View {
+    private func setupPrompt(symbol: String, text: String, button: String) -> some View {
         VStack(spacing: 10) {
-            Image(systemName: "key.slash")
+            Image(systemName: symbol)
                 .font(.system(size: 30, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("Carom can't read its keys.")
+            Text(text)
                 .font(.callout)
-            Button("Details…") { show(.onboarding) }
-                .buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
-    }
-
-    private var notSetUp: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "arrow.left.arrow.right.circle")
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.secondary)
-            Text("Carom isn't set up yet.")
-                .font(.callout)
-            Button("Set Up…") { show(.onboarding) }
+            Button(button) { show(.onboarding) }
                 .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity)
@@ -164,7 +151,7 @@ struct MenuBarView: View {
                     Task { await model.sendClipboardNow() }
                 }
                 .disabled(model.connection == .stopped)
-                MenuRow(title: model.preferences.paused ? "Resume Forwarding" : "Pause Forwarding",
+                MenuRow(title: model.preferences.paused ? "Resume Carom" : "Pause Carom",
                         symbol: model.preferences.paused ? "play.circle" : "pause.circle") {
                     model.setPaused(!model.preferences.paused)
                 }
@@ -253,7 +240,21 @@ struct ActivityList: View {
     var body: some View {
         let notifications = model.activity.notifications
         let clips = model.activity.clips
-        if notifications.isEmpty && clips.isEmpty {
+        if notifications.isEmpty && clips.isEmpty && model.phones.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "iphone.slash")
+                    .font(.system(size: 26, weight: .light))
+                    .foregroundStyle(.secondary)
+                Text("No phone yet")
+                    .font(.callout.weight(.medium))
+                Button("Add a Phone…") { model.request(.addDevice) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.connection == .stopped)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+            .padding(.horizontal, 20)
+        } else if notifications.isEmpty && clips.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "tray")
                     .font(.system(size: 26, weight: .light))
@@ -358,6 +359,17 @@ private struct NotificationRow: View {
         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .onHover { hovering = $0 }
         .onTapGesture { if let link = item.webLink { model.openWeb(link) } }
+        // One element for VoiceOver, with the row's actions (the click and hover UI are mouse-only).
+        .accessibilityElement(children: .combine)
+        .accessibilityActions {
+            if let link = item.webLink {
+                Button("Open in Browser") { model.openWeb(link) }
+            }
+            if let code = item.code {
+                Button("Copy Code") { model.copy(code, sensitive: true) }
+            }
+            Button("Dismiss on Phone") { Task { await model.dismissOnPhone(item) } }
+        }
         .contextMenu {
             if let link = item.webLink {
                 Button("Open in Browser") { model.openWeb(link) }

@@ -88,7 +88,7 @@ struct ClipboardSettings: View {
                 Link("Open Privacy & Security", destination: Links.privacySettings)
             }
         case .unknown:
-            Footnote("Carom checks the clipboard every half second while automatic sending is on.")
+            Footnote("Carom checks the clipboard once a second while automatic sending is on.")
         }
     }
 

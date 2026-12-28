@@ -36,7 +36,7 @@ struct GeneralSettings: View {
                             .controlSize(.small)
                     }
                 }
-                Toggle("Pause syncing", isOn: Binding(
+                Toggle("Pause Carom", isOn: Binding(
                     get: { model.preferences.paused },
                     set: { model.setPaused($0) }))
                     .disabled(model.phase != .ready)
