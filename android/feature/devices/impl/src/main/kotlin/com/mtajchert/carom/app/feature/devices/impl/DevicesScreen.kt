@@ -211,7 +211,7 @@ private fun DeviceRow(device: DeviceSummary, now: Long, enabled: Boolean, onRena
     CaromGroup {
         Column(Modifier.padding(start = 16.dp, top = 16.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val name = device.name ?: stringResource(R.string.feature_devices_unknown, device.fingerprint)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 CaromIconTile(
                     icon = when (device.kind) {
                         DeviceKind.PHONE -> Icons.Outlined.Smartphone
@@ -232,12 +232,12 @@ private fun DeviceRow(device: DeviceSummary, now: Long, enabled: Boolean, onRena
                         DeviceKind.CLI -> stringResource(R.string.feature_devices_kind_cli)
                         null -> stringResource(R.string.feature_devices_kind_unverified)
                     }
-                    Secondary(stringResource(R.string.feature_devices_details, kind, device.fingerprint), monospace = false)
+                    Secondary(kind)
+                    Secondary(device.fingerprint, monospace = true)
                     Secondary(
                         device.lastSeen?.let { stringResource(R.string.feature_devices_last_seen, relativeTime(it, now)) }
                             ?: stringResource(R.string.feature_devices_last_seen_never),
                     )
-                }
                 if (device.kind != null) {
                     CaromStateChip(Icons.Filled.CheckCircle, stringResource(R.string.feature_devices_chip_verified))
                 } else {
@@ -247,6 +247,7 @@ private fun DeviceRow(device: DeviceSummary, now: Long, enabled: Boolean, onRena
                         container = MaterialTheme.colorScheme.errorContainer,
                         content = MaterialTheme.colorScheme.onErrorContainer,
                     )
+                }
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
