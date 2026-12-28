@@ -99,7 +99,6 @@ func fastConfig() -> HubSocket.Configuration {
     var c = HubSocket.Configuration()
     c.pingInterval = .milliseconds(20)
     c.watchdogTimeout = .milliseconds(150)
-    c.watchdogTick = .milliseconds(10)
     c.backoffBase = .milliseconds(10)
     c.backoffMax = .milliseconds(80)
     c.closeGrace = .milliseconds(10)

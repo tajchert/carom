@@ -53,7 +53,6 @@ public actor HubSocket {
     public struct Configuration: Sendable {
         public var pingInterval: Duration = .seconds(30)
         public var watchdogTimeout: Duration = .seconds(75)
-        public var watchdogTick: Duration = .seconds(5)
         public var backoffBase: Duration = .seconds(1)
         public var backoffMax: Duration = .seconds(60)
         public var closeGrace: Duration = .seconds(1)
@@ -220,9 +219,10 @@ public actor HubSocket {
 
     private func watchdogLoop(_ gen: Int) async {
         while !Task.isCancelled {
-            try? await Task.sleep(for: config.watchdogTick)
+            // Sleep to the current deadline; traffic in the meantime moves it on.
+            try? await Task.sleep(until: lastActivity + config.watchdogTimeout, clock: .continuous)
             guard !Task.isCancelled, gen == generation else { return }
-            if ContinuousClock.now - lastActivity > config.watchdogTimeout {
+            if ContinuousClock.now - lastActivity >= config.watchdogTimeout {
                 connectionEnded(gen, closeCode: nil)
                 return
             }
