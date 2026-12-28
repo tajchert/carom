@@ -75,6 +75,21 @@ actor FakeHub {
         if holdingPosts { await withCheckedContinuation { heldPosts.append($0) } }
     }
 
+    private var holdingListings = false
+    private var heldListings: [CheckedContinuation<Void, Never>] = []
+    var heldListingCount: Int { heldListings.count }
+
+    /// Answers to `devices` are computed, then wait until `releaseListings`.
+    func holdListings() { holdingListings = true }
+    func releaseListings() {
+        holdingListings = false
+        for c in heldListings { c.resume() }
+        heldListings = []
+    }
+    func waitWhileListingHeld() async {
+        if holdingListings { await withCheckedContinuation { heldListings.append($0) } }
+    }
+
     enum Route { case devices, keyring, putKeyring, putRecord, revoke }
     private var failures: [Route: [(error: HubError, afterEffect: Bool)]] = [:]
 
@@ -361,7 +376,11 @@ struct FakeHubClient: HubAPI {
     func pairWelcomeFetch(pairId: String) async throws(HubError) -> JSON? {
         try await hub.pairWelcomeFetch(token, pairId)
     }
-    func devices() async throws(HubError) -> [DeviceListing] { try await hub.listDevices(token) }
+    func devices() async throws(HubError) -> [DeviceListing] {
+        let listing = try await hub.listDevices(token)
+        await hub.waitWhileListingHeld()
+        return listing
+    }
     func putRecord(_ record: SealedRecord) async throws(HubError) { try await hub.putRecord(token, record) }
     func revoke(deviceId: String) async throws(HubError) { try await hub.revoke(token, deviceId) }
     func postMessage(_ envelope: Envelope) async throws(HubError) -> PostResult {

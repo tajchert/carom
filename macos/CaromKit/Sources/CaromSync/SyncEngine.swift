@@ -45,6 +45,8 @@ public actor SyncEngine {
     private var delivering: Set<String> = []
     /// Revokes and rekey retries in progress; a retry waits until there are none.
     private var rekeysRunning = 0
+    /// Counts revokes, so a rekey retry can tell that one started during its refresh.
+    private var revokesStarted = 0
     /// Socket messages not handled yet, in seq order. None of them is acknowledged, so the Hub
     /// sends them again on the next connection.
     private var inbox: [InboundMessage] = []
@@ -1097,6 +1099,7 @@ public actor SyncEngine {
         }
         let hub = try requireHub()
         rekeysRunning += 1
+        revokesStarted += 1
         defer { rekeysRunning -= 1 }
         // Noted before the call, since its answer may be lost after the Hub deleted the device.
         state.pendingRekey.insert(id)
@@ -1131,8 +1134,11 @@ public actor SyncEngine {
         guard !state.pendingRekey.isEmpty, rekeysRunning == 0 else { return }
         rekeysRunning += 1
         defer { rekeysRunning -= 1 }
+        let revokesBefore = revokesStarted
         do {
             try await refreshDirectoryAnew()
+            // The listing may be older than a revoke that started meanwhile: judge again next time.
+            guard revokesStarted == revokesBefore else { return }
             let removed = state.pendingRekey.subtracting(state.listedIds)
             state.pendingRekey = removed
             persist()

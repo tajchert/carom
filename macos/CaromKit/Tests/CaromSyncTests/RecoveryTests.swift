@@ -166,6 +166,25 @@ struct RecoveryTests {
         #expect(await mac.recorder.events.contains(.deviceRemoved(name: "Laptop", by: "Mac")))
     }
 
+    @Test("a revoke during the refresh of a rekey retry is not forgotten", arguments: [true, false])
+    func revokeDuringRetry(sameDevice: Bool) async throws {
+        let (hub, mac, phone, laptopId) = try await withLaptop()
+        await hub.fail(.revoke, [offline])
+        await #expect(throws: HubError.self) { try await mac.engine.revoke(deviceId: laptopId) }
+
+        await hub.holdListings()
+        async let retry = mac.engine.flushOutbox()
+        #expect(await waitUntil { await hub.heldListingCount == 1 })
+        await hub.fail(.revoke, [offline], afterEffect: true)
+        let id = sameDevice ? laptopId : await phone.id
+        await #expect(throws: HubError.self) { try await mac.engine.revoke(deviceId: id) }
+        await hub.releaseListings()
+        _ = await retry
+
+        await mac.engine.flushOutbox()
+        #expect(await mac.engine.currentKv == 2)
+    }
+
     @Test("a revoke that never reached the Hub does not cut the device off")
     func revokeNotApplied() async throws {
         let (hub, mac, _, laptopId) = try await withLaptop()
