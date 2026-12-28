@@ -63,14 +63,21 @@ jobs:
               exit 1
             fi
           done
+          # The release job cuts its notes from this section; fail here, not after notarization.
+          if ! grep -q "^## \[$TAG_VERSION\]" CHANGELOG.md; then
+            echo "CHANGELOG.md has no section for $TAG_VERSION" >&2
+            exit 1
+          fi
 
       - run: npm ci
       - name: Hub typecheck and tests
         run: |
           npm run typecheck --workspace hub
           npm test --workspace hub
-      - name: Protocol tests
-        run: npm test --workspace protocol/ts
+      - name: Protocol typecheck and tests
+        run: |
+          npm run typecheck --workspace protocol/ts
+          npm test --workspace protocol/ts
 
   macos:
     needs: preflight
