@@ -39,6 +39,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.DevicesOther
@@ -271,6 +272,7 @@ private fun ReceiveMatrixSection(matrix: ReceiveMatrix, enabled: Boolean, onSetR
                                 role = Role.Checkbox,
                                 onValueChange = { onSetReceive(type, sender.id, it) },
                             )
+                            .heightIn(min = 48.dp)
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
