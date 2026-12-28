@@ -52,6 +52,7 @@ dependencies {
     implementation(composeBom)
     implementation(libs.bundles.compose)
     implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     debugImplementation(libs.bundles.compose.debug)
 
     // Testing

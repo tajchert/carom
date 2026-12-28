@@ -25,11 +25,13 @@ fun CaromSimpleScreen(
     title: String,
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    bottomBar: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Scaffold(
         modifier = modifier,
         topBar = { CaromTopAppBar(title = title, onNavigationClick = onBack) },
+        bottomBar = bottomBar,
     ) { padding ->
         Box(
             modifier = Modifier

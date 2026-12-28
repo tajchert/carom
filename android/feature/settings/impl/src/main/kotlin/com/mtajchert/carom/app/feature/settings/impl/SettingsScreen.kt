@@ -1,12 +1,11 @@
 package com.mtajchert.carom.app.feature.settings.impl
 
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -125,15 +124,18 @@ fun SettingsContent(state: SettingsUiState, actions: SettingsActions, modifier: 
     var confirmForget by rememberSaveable { mutableStateOf(false) }
     var showLicenses by rememberSaveable { mutableStateOf(false) }
 
-    // The message gets its own space under the screen, so it never covers a control.
-    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        CaromSimpleScreen(
-            title = stringResource(R.string.feature_settings_title),
-            onBack = actions.onBack,
-            modifier = Modifier.weight(1f),
-        ) {
-            if (state.loading) return@CaromSimpleScreen
-            if (!state.paired) {
+    CaromSimpleScreen(
+        title = stringResource(R.string.feature_settings_title),
+        onBack = actions.onBack,
+        modifier = modifier,
+        bottomBar = {
+            state.message?.let { message ->
+                MessageSnackbar(stringResource(message.text()), actions.onMessageShown, Modifier.fillMaxWidth().wrapContentWidth())
+            }
+        },
+    ) {
+        if (state.loading) return@CaromSimpleScreen
+        if (!state.paired) {
             Text(stringResource(R.string.feature_settings_not_paired), style = MaterialTheme.typography.bodyLarge)
             CaromButton(
                 onClick = actions.onSetUp,
@@ -143,107 +145,101 @@ fun SettingsContent(state: SettingsUiState, actions: SettingsActions, modifier: 
         }
 
         Section(stringResource(R.string.feature_settings_section_device)) {
-                NavigationRow(
-                    icon = Icons.Outlined.Smartphone,
-                    title = stringResource(R.string.feature_settings_device_name),
-                    value = state.deviceName,
-                    onClick = if (state.paired && !state.busy) ({ renaming = true }) else null,
+            NavigationRow(
+                icon = Icons.Outlined.Smartphone,
+                title = stringResource(R.string.feature_settings_device_name),
+                value = state.deviceName,
+                onClick = if (state.paired && !state.busy) ({ renaming = true }) else null,
+            )
+        }
+
+        if (state.paired) {
+            Section(stringResource(R.string.feature_settings_section_forwarding)) {
+                actions.onOpenNotificationApps?.let {
+                    NavigationRow(stringResource(R.string.feature_settings_apps), stringResource(R.string.feature_settings_apps_summary), it, icon = Icons.Outlined.Apps)
+                }
+                actions.onOpenClipboardSettings?.let {
+                    NavigationRow(stringResource(R.string.feature_settings_clipboard), stringResource(R.string.feature_settings_clipboard_summary), it, icon = Icons.Outlined.ContentPasteGo)
+                }
+                if (state.codeForwarding != CodeForwardingState.UNSUPPORTED) {
+                    NavigationRow(
+                        stringResource(R.string.feature_settings_codes),
+                        stringResource(
+                            if (state.codeForwarding == CodeForwardingState.ENABLED) R.string.feature_settings_codes_on else R.string.feature_settings_codes_off,
+                        ),
+                        actions.onOpenCodeForwarding,
+                        icon = Icons.Outlined.Password,
+                    )
+                }
+                ToggleRow(stringResource(R.string.feature_settings_pause), stringResource(R.string.feature_settings_pause_summary), state.forwardingPaused, actions.onPauseChanged, icon = Icons.Outlined.PauseCircle)
+                ToggleRow(
+                    stringResource(R.string.feature_settings_only_locked),
+                    stringResource(R.string.feature_settings_only_locked_summary),
+                    state.forwardOnlyWhenLocked,
+                    actions.onOnlyWhenLockedChanged,
+                    icon = Icons.Outlined.ScreenLockPortrait,
                 )
             }
 
-            if (state.paired) {
-            Section(stringResource(R.string.feature_settings_section_forwarding)) {
-                    actions.onOpenNotificationApps?.let {
-                        NavigationRow(stringResource(R.string.feature_settings_apps), stringResource(R.string.feature_settings_apps_summary), it, icon = Icons.Outlined.Apps)
+            Section(stringResource(R.string.feature_settings_section_actions)) {
+                // One group, so TalkBack announces the three modes as a single radio group.
+                Column(Modifier.selectableGroup()) {
+                    ActionsMode(
+                        mode = ActionsFromMac.OFF,
+                        title = R.string.feature_settings_actions_off,
+                        summary = R.string.feature_settings_actions_off_summary,
+                        selected = state.actionsFromMac,
+                        onSelect = actions.onActionsFromMacChanged,
+                    )
+                    ActionsMode(
+                        mode = ActionsFromMac.AFTER_NOTIFICATION,
+                        title = R.string.feature_settings_actions_after,
+                        summary = R.string.feature_settings_actions_after_summary,
+                        selected = state.actionsFromMac,
+                        onSelect = actions.onActionsFromMacChanged,
+                    )
+                    if (state.actionsFromMac == ActionsFromMac.AFTER_NOTIFICATION) {
+                        WindowChoices(selected = state.actionWindowMinutes, onSelect = actions.onActionWindowChanged)
                     }
-                    actions.onOpenClipboardSettings?.let {
-                        NavigationRow(stringResource(R.string.feature_settings_clipboard), stringResource(R.string.feature_settings_clipboard_summary), it, icon = Icons.Outlined.ContentPasteGo)
-                    }
-                    if (state.codeForwarding != CodeForwardingState.UNSUPPORTED) {
-                        NavigationRow(
-                            stringResource(R.string.feature_settings_codes),
-                            stringResource(
-                                if (state.codeForwarding == CodeForwardingState.ENABLED) R.string.feature_settings_codes_on else R.string.feature_settings_codes_off,
-                            ),
-                            actions.onOpenCodeForwarding,
-                            icon = Icons.Outlined.Password,
-                        )
-                    }
-                    ToggleRow(stringResource(R.string.feature_settings_pause), stringResource(R.string.feature_settings_pause_summary), state.forwardingPaused, actions.onPauseChanged, icon = Icons.Outlined.PauseCircle)
-                    ToggleRow(
-                        stringResource(R.string.feature_settings_only_locked),
-                        stringResource(R.string.feature_settings_only_locked_summary),
-                        state.forwardOnlyWhenLocked,
-                        actions.onOnlyWhenLockedChanged,
-                        icon = Icons.Outlined.ScreenLockPortrait,
+                    ActionsMode(
+                        mode = ActionsFromMac.ALWAYS,
+                        title = R.string.feature_settings_actions_always,
+                        summary = R.string.feature_settings_actions_always_summary,
+                        selected = state.actionsFromMac,
+                        onSelect = actions.onActionsFromMacChanged,
                     )
                 }
-
-                Section(stringResource(R.string.feature_settings_section_actions)) {
-                    // One group, so TalkBack announces the three modes as a single radio group.
-                    Column(Modifier.selectableGroup()) {
-                        ActionsMode(
-                            mode = ActionsFromMac.OFF,
-                            title = R.string.feature_settings_actions_off,
-                            summary = R.string.feature_settings_actions_off_summary,
-                            selected = state.actionsFromMac,
-                            onSelect = actions.onActionsFromMacChanged,
-                        )
-                        ActionsMode(
-                            mode = ActionsFromMac.AFTER_NOTIFICATION,
-                            title = R.string.feature_settings_actions_after,
-                            summary = R.string.feature_settings_actions_after_summary,
-                            selected = state.actionsFromMac,
-                            onSelect = actions.onActionsFromMacChanged,
-                        )
-                        if (state.actionsFromMac == ActionsFromMac.AFTER_NOTIFICATION) {
-                            WindowChoices(selected = state.actionWindowMinutes, onSelect = actions.onActionWindowChanged)
-                        }
-                        ActionsMode(
-                            mode = ActionsFromMac.ALWAYS,
-                            title = R.string.feature_settings_actions_always,
-                            summary = R.string.feature_settings_actions_always_summary,
-                            selected = state.actionsFromMac,
-                            onSelect = actions.onActionsFromMacChanged,
-                        )
-                    }
-                }
-
-        
+            }
         }
 
         Section(stringResource(R.string.feature_settings_section_about)) {
-                state.hubUrl?.let { InfoRow(stringResource(R.string.feature_settings_hub), it) }
-                state.deviceId?.let { InfoRow(stringResource(R.string.feature_settings_device_id), it, monospace = true) }
-                InfoRow(stringResource(R.string.feature_settings_version), state.appVersion)
-                NavigationRow(stringResource(R.string.feature_settings_licenses), null, onClick = { showLicenses = true }, icon = Icons.Outlined.Description)
-            }
-
-            if (state.paired) {
-                Button(
-                    onClick = { confirmLeave = true },
-                    enabled = !state.busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
-                ) {
-                    Text(stringResource(R.string.feature_settings_leave))
-                }
-                if (state.canForgetHub) {
-                    TextButton(
-                        onClick = { confirmForget = true },
-                        enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.feature_settings_forget), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
+            state.hubUrl?.let { InfoRow(stringResource(R.string.feature_settings_hub), it) }
+            state.deviceId?.let { InfoRow(stringResource(R.string.feature_settings_device_id), it, monospace = true) }
+            InfoRow(stringResource(R.string.feature_settings_version), state.appVersion)
+            NavigationRow(stringResource(R.string.feature_settings_licenses), null, onClick = { showLicenses = true }, icon = Icons.Outlined.Description)
         }
-        state.message?.let { message ->
-            MessageSnackbar(stringResource(message.text()), actions.onMessageShown, Modifier.align(Alignment.CenterHorizontally))
+
+        if (state.paired) {
+            Button(
+                onClick = { confirmLeave = true },
+                enabled = !state.busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+            ) {
+                Text(stringResource(R.string.feature_settings_leave))
+            }
+            if (state.canForgetHub) {
+                TextButton(
+                    onClick = { confirmForget = true },
+                    enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.feature_settings_forget), color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
 

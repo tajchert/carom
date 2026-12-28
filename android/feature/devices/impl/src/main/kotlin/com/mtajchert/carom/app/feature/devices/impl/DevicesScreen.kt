@@ -1,7 +1,6 @@
 package com.mtajchert.carom.app.feature.devices.impl
 
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.background
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.material3.HorizontalDivider
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
@@ -33,11 +33,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.produceState
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -60,6 +55,7 @@ import com.mtajchert.carom.app.core.model.DeviceSummary
 import com.mtajchert.carom.app.core.protocol.MessageTypes
 import com.mtajchert.carom.app.core.ui.CaromSimpleScreen
 import com.mtajchert.carom.app.core.ui.MessageSnackbar
+import com.mtajchert.carom.app.core.ui.rememberMinuteClock
 
 /** What the device list can ask for; the stateful screen binds these to the ViewModel. */
 class DevicesActions(
@@ -76,7 +72,7 @@ fun DevicesScreen(onBack: () -> Unit, viewModel: DevicesViewModel = hiltViewMode
     LaunchedEffect(state.left) { if (state.left) onBack() }
     DevicesContent(
         state = state,
-        now = rememberNow(),
+        now = rememberMinuteClock(),
         actions = DevicesActions(
             onBack = onBack,
             onRename = viewModel::rename,
@@ -85,21 +81,6 @@ fun DevicesScreen(onBack: () -> Unit, viewModel: DevicesViewModel = hiltViewMode
             onMessageShown = viewModel::messageShown,
         ),
     )
-}
-
-/** The current time, refreshed each minute while the screen is visible so "Last seen" stays true. */
-@Composable
-internal fun rememberNow(clock: () -> Long = System::currentTimeMillis): Long {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val now by produceState(clock(), lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                value = clock()
-                delay(60_000)
-            }
-        }
-    }
-    return now
 }
 
 @Composable
@@ -112,40 +93,39 @@ fun DevicesContent(
     var renaming by rememberSaveable { mutableStateOf(false) }
     var removingId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    // The message gets its own space under the screen, so it never covers a control.
-    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        Box(Modifier.weight(1f)) {
-            CaromSimpleScreen(
-                title = stringResource(R.string.feature_devices_title),
-                onBack = actions.onBack,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                if (state.loading && state.devices.isEmpty()) {
-                    CaromLoadingIndicator(Modifier.padding(32.dp))
+    Box(modifier.fillMaxSize()) {
+        CaromSimpleScreen(
+            title = stringResource(R.string.feature_devices_title),
+            onBack = actions.onBack,
+            modifier = Modifier.fillMaxSize(),
+            bottomBar = {
+                state.message?.let { message ->
+                    MessageSnackbar(stringResource(message.text()), actions.onMessageShown, Modifier.fillMaxWidth().wrapContentWidth())
                 }
-                if (!state.loading && state.devices.isEmpty()) {
-                    Text(stringResource(R.string.feature_devices_empty), style = MaterialTheme.typography.bodyLarge)
-                }
-                state.devices.forEach { device ->
-                    DeviceRow(
-                        device = device,
-                        now = now,
-                        enabled = !state.busy,
-                        onRename = { renaming = true },
-                        onRemove = { removingId = device.id },
-                    )
-                }
-                if (state.devices.any { it.isSelf }) {
-                    ReceiveMatrixSection(state.matrix, enabled = !state.busy, onSetReceive = actions.onSetReceive)
-                }
+            },
+        ) {
+            if (state.loading && state.devices.isEmpty()) {
+                CaromLoadingIndicator(Modifier.padding(32.dp))
             }
-            // Where a top bar action sits, so it shows however far the list is scrolled.
-            if (state.busy) {
-                CaromSmallLoadingIndicator(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 20.dp, end = 16.dp))
+            if (!state.loading && state.devices.isEmpty()) {
+                Text(stringResource(R.string.feature_devices_empty), style = MaterialTheme.typography.bodyLarge)
+            }
+            state.devices.forEach { device ->
+                DeviceRow(
+                    device = device,
+                    now = now,
+                    enabled = !state.busy,
+                    onRename = { renaming = true },
+                    onRemove = { removingId = device.id },
+                )
+            }
+            if (state.devices.any { it.isSelf }) {
+                ReceiveMatrixSection(state.matrix, enabled = !state.busy, onSetReceive = actions.onSetReceive)
             }
         }
-        state.message?.let { message ->
-            MessageSnackbar(stringResource(message.text()), actions.onMessageShown, Modifier.align(Alignment.CenterHorizontally))
+        // Where a top bar action sits, so it shows however far the list is scrolled.
+        if (state.busy) {
+            CaromSmallLoadingIndicator(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 20.dp, end = 16.dp))
         }
     }
 
@@ -226,7 +206,7 @@ private fun DeviceRow(device: DeviceSummary, now: Long, enabled: Boolean, onRena
                             content = MaterialTheme.colorScheme.onErrorContainer,
                         )
                     }
-                    }
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 if (device.isSelf) {

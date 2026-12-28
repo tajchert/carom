@@ -2,6 +2,7 @@ package com.mtajchert.carom.app.feature.home.impl
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.mtajchert.carom.app.core.ui.rememberMinuteClock
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test

@@ -15,7 +15,10 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-/** A result message. Stays at the bottom of the screen, wherever it is scrolled, until dismissed. */
+/**
+ * A result message, for [CaromSimpleScreen]'s bottom bar: it stays there, wherever the screen is scrolled,
+ * until dismissed, and never covers a control.
+ */
 @Composable
 fun MessageSnackbar(text: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     Snackbar(

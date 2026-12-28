@@ -68,7 +68,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,17 +80,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import com.mtajchert.carom.app.core.designsystem.component.CaromButton
 import com.mtajchert.carom.app.core.designsystem.component.CaromLoadingIndicator
 import com.mtajchert.carom.app.core.model.RecentItem
+import com.mtajchert.carom.app.core.ui.rememberMinuteClock
 import com.mtajchert.carom.app.core.model.RecentItemKind
 import com.mtajchert.carom.app.feature.clipboard.api.ClipboardSend
-import kotlinx.coroutines.delay
 
 /** Everything Home can ask the app to do. Navigation lambdas come from the nav host. */
 class HomeActions(
@@ -141,21 +137,6 @@ fun HomeScreen(
             onResume = viewModel::resumeForwarding,
         ),
     )
-}
-
-/** The current time, refreshed every minute while the screen is visible, so "x minutes ago" moves. */
-@Composable
-internal fun rememberMinuteClock(clock: () -> Long = System::currentTimeMillis): Long {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val now by produceState(clock(), lifecycleOwner) {
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                value = clock()
-                delay(60_000)
-            }
-        }
-    }
-    return now
 }
 
 /** The clipboard feature's transparent activity reads the clipboard once it has focus, sends it and finishes. */

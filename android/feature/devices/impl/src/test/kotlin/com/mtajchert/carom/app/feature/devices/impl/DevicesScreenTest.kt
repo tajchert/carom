@@ -1,5 +1,13 @@
 package com.mtajchert.carom.app.feature.devices.impl
 
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.graphics.Insets
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.platform.LocalView
+import android.view.View
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.runtime.setValue
@@ -115,15 +123,27 @@ class DevicesScreenTest {
     }
 
     @Test
-    fun theClockAdvancesWhileTheScreenIsOpen() {
-        var time = 0L
-        var seen = -1L
-        composeRule.setContent { seen = rememberNow { time } }
+    fun theMessageSitsOnTheNavigationBarWithNoStripAboveIt() {
+        lateinit var view: View
+        composeRule.setContent {
+            view = LocalView.current
+            CaromTheme { DevicesContent(state = state.copy(message = DevicesMessage.REMOVE_FAILED), actions = DevicesActions()) }
+        }
+        val inset = 96
+        composeRule.runOnUiThread {
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, inset))
+                .build()
+            view.dispatchApplyWindowInsets(insets.toWindowInsets()!!)
+        }
         composeRule.waitForIdle()
-        assertEquals(0L, seen)
-        time = 60_000L
-        composeRule.mainClock.advanceTimeBy(60_000L)
-        composeRule.waitForIdle()
-        assertEquals(60_000L, seen)
+
+        val margin = with(composeRule.density) { 16.dp.toPx() }
+        val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val message = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).fetchSemanticsNode().boundsInRoot
+        val list = composeRule.onNode(hasScrollAction()).fetchSemanticsNode().boundsInRoot
+        assertEquals(inset + margin, root.bottom - message.bottom, 1f)
+        assertEquals(margin, message.top - list.bottom, 1f)
     }
 }
+
