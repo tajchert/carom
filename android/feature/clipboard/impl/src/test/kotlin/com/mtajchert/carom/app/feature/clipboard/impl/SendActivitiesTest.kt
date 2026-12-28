@@ -175,6 +175,19 @@ class SendActivitiesTest {
     }
 
     @Test
+    fun `a send that throws finishes with a failure instead of crashing`() {
+        gate = CompletableDeferred<Unit>().apply { completeExceptionally(IllegalStateException("database")) }
+        setClipboard("boom")
+        val controller = Robolectric.buildActivity(ClipboardSendActivity::class.java).setup()
+
+        controller.get().onWindowFocusChanged(true)
+        idle()
+
+        assertEquals(context.getString(R.string.feature_clipboard_failed), ShadowToast.getTextOfLatestToast())
+        assertTrue(controller.get().isFinishing)
+    }
+
+    @Test
     fun `recreating the send activity mid-send sends once and still finishes`() {
         setClipboard("rotate")
         gate = CompletableDeferred()

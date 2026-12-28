@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
@@ -18,6 +19,7 @@ import com.mtajchert.carom.app.core.domain.ClipboardSendOutcome
 import com.mtajchert.carom.app.feature.clipboard.api.ClipboardSend
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -45,7 +47,17 @@ class ClipboardSendViewModel @Inject constructor(private val sender: ClipboardSe
 
     fun send(text: String, sensitive: Boolean): Deferred<ClipboardSendOutcome?> = outcome
         // Not cancelled when the activity goes away: a half-done send would wait in the outbox unflushed.
-        ?: viewModelScope.async { withContext(NonCancellable) { sender.send(text, sensitive) } }.also { outcome = it }
+        ?: viewModelScope.async { withContext(NonCancellable) { attempt(text, sensitive) } }.also { outcome = it }
+
+    /** The transparent activities await this: anything thrown here would crash them. */
+    private suspend fun attempt(text: String, sensitive: Boolean): ClipboardSendOutcome? = try {
+        sender.send(text, sensitive)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.i("Carom", "clipboard_send_failed ${e.javaClass.simpleName}")
+        ClipboardSendOutcome.FAILED
+    }
 }
 
 /**
