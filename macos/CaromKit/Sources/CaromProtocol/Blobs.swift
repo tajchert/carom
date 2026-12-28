@@ -75,8 +75,6 @@ public enum Blobs {
     /// Senders cap the plaintext so the padded ciphertext stays within 1 MiB (SPEC §11).
     public static let maxPlaintext = 1_044_476
 
-    public static func randomKey() -> Data { Wire.randomBytes(Carom.keyLength) }
-
     /// `key = HKDF-SHA256(ikm = K, salt = sha256(plain), info = "carom/v1/blob-conv")`.
     public static func convergentKey(groupKey: Data, plain: Data) -> Data {
         precondition(groupKey.count == Carom.keyLength, "group key must be 32 bytes")

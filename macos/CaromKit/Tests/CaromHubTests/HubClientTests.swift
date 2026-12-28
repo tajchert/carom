@@ -228,36 +228,11 @@ struct HubClientTests {
         #expect(try await client().postMessage(env).online == [])
     }
 
-    @Test("SPEC §6: PUT /v1/blobs/:id sends raw bytes with the token and parses the answer")
-    func putBlob() async throws {
-        StubProtocol.install { _ in .status(201, #"{"id":"abc","size":4,"expires_at":99}"#) }
-        let ct = Data([0, 1, 2, 255])
-        let info = try await client().putBlob(id: "abc", ct: ct, ttlS: 3_600, msgId: "01a1268a-e800-7614-b735-9b848038782d")
-        #expect(info == BlobInfo(id: "abc", size: 4, expiresAt: 99))
-        let req = try #require(StubProtocol.requests.first)
-        #expect(req.method == "PUT")
-        #expect(req.url == "https://hub.example.com/carom/v1/blobs/abc?ttl_s=3600&msg_id=01a1268a-e800-7614-b735-9b848038782d")
-        #expect(req.headers["Content-Type"] == "application/octet-stream")
-        #expect(req.headers["Authorization"] == "Bearer ct1.token")
-        #expect(req.body == ct)
-
-        StubProtocol.install { _ in .status(200, #"{"id":"abc","size":4,"expires_at":99}"#) }
-        _ = try await client().putBlob(id: "abc", ct: ct, ttlS: 60, msgId: nil)
-        #expect(StubProtocol.requests.first?.url == "https://hub.example.com/carom/v1/blobs/abc?ttl_s=60")
-
-        StubProtocol.install { _ in .status(200, "{}") }
-        await #expect(throws: HubError.invalidResponse("blob")) { try await client().putBlob(id: "abc", ct: ct, ttlS: 60, msgId: nil) }
-        await #expect(throws: HubError.invalidResponse("invalid path parameter")) {
-            try await client().putBlob(id: "a/b", ct: ct, ttlS: 60, msgId: nil)
-        }
-        await #expect(throws: HubError.missingToken) { try await client(token: nil).putBlob(id: "abc", ct: ct, ttlS: 60, msgId: nil) }
-    }
-
     @Test("a full blob store is 429 quota and is not retried; 413 is not retryable either")
     func blobQuota() async throws {
         StubProtocol.install { _ in .status(429, #"{"error":{"code":"rate_limited","message":"x"},"quota":true}"#) }
         do {
-            _ = try await client().putBlob(id: "abc", ct: Data([1]), ttlS: 60, msgId: nil)
+            try await client().ack(upTo: 1)
             Issue.record("expected an error")
         } catch {
             #expect(error.status == 429 && error.apiError?.quota == true)
@@ -265,24 +240,11 @@ struct HubClientTests {
         }
         StubProtocol.install { _ in .status(413, #"{"error":{"code":"too_large","message":"x"}}"#) }
         do {
-            _ = try await client().putBlob(id: "abc", ct: Data([1]), ttlS: 60, msgId: nil)
+            try await client().ack(upTo: 1)
             Issue.record("expected an error")
         } catch {
             #expect(error.code == .tooLarge && !error.isRetryable)
         }
-    }
-
-    @Test("HEAD /v1/blobs/:id is true on 200 and false on 404; touch adds ttl_s")
-    func headBlob() async throws {
-        StubProtocol.install { _ in .status(200, "") }
-        #expect(try await client().headBlob(id: "abc", touchTtlS: 600))
-        #expect(StubProtocol.requests.first?.method == "HEAD")
-        #expect(StubProtocol.requests.first?.url == "https://hub.example.com/carom/v1/blobs/abc?touch=1&ttl_s=600")
-        StubProtocol.install { _ in .status(404, "") }
-        #expect(try await client().headBlob(id: "abc", touchTtlS: nil) == false)
-        #expect(StubProtocol.requests.first?.url == "https://hub.example.com/carom/v1/blobs/abc")
-        StubProtocol.install { _ in .status(403, #"{"error":{"code":"forbidden","message":"x"}}"#) }
-        await #expect(throws: HubError.self) { try await client().headBlob(id: "abc", touchTtlS: nil) }
     }
 
     @Test("GET /v1/blobs/:id returns the bytes unchanged, nil on 404, and throws on other errors")
@@ -294,6 +256,10 @@ struct HubClientTests {
         #expect(StubProtocol.requests.first?.headers["Accept"] == "application/octet-stream")
         StubProtocol.install { _ in .status(404, #"{"error":{"code":"not_found","message":"x"}}"#) }
         #expect(try await client().getBlob(id: "abc") == nil)
+        await #expect(throws: HubError.invalidResponse("invalid path parameter")) {
+            try await client().getBlob(id: "a/b")
+        }
+        await #expect(throws: HubError.missingToken) { try await client(token: nil).getBlob(id: "abc") }
         StubProtocol.install { _ in .status(500, "") }
         await #expect(throws: HubError.self) { try await client().getBlob(id: "abc") }
         StubProtocol.install { _ in .failure(.notConnectedToInternet) }

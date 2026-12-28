@@ -142,28 +142,6 @@ public struct HubClient: HubAPI {
         _ = try await call("POST", "/v1/acks", body: ["up_to": JSON(upTo)])
     }
 
-    public func putBlob(id: String, ct: Data, ttlS: Int, msgId: String? = nil) async throws(HubError) -> BlobInfo {
-        var path = "/v1/blobs/\(try pathParam(id))?ttl_s=\(ttlS)"
-        if let msgId { path += "&msg_id=\(try pathParam(msgId))" }
-        let data = try await raw("PUT", path, body: ct)
-        guard let j = try? JSON.parse(data), let rid = j["id"]?.stringValue, let size = j["size"]?.safeInt,
-              let exp = j["expires_at"]?.safeInt
-        else { throw .invalidResponse("blob") }
-        return BlobInfo(id: rid, size: size, expiresAt: exp)
-    }
-
-    public func headBlob(id: String, touchTtlS: Int? = nil) async throws(HubError) -> Bool {
-        var path = "/v1/blobs/\(try pathParam(id))"
-        if let touchTtlS { path += "?touch=1&ttl_s=\(touchTtlS)" }
-        do throws(HubError) {
-            _ = try await raw("HEAD", path)
-            return true
-        } catch {
-            if error.status == 404 { return false }
-            throw error
-        }
-    }
-
     public func getBlob(id: String) async throws(HubError) -> Data? {
         do throws(HubError) {
             return try await raw("GET", "/v1/blobs/\(try pathParam(id))", accept: "application/octet-stream")
@@ -218,16 +196,10 @@ public struct HubClient: HubAPI {
         return json
     }
 
-    /// An authenticated request with a raw-bytes body or answer (the blob routes). Returns the
-    /// response body of a 2xx answer; an error answer is parsed like `call` does.
-    func raw(_ method: String, _ path: String, body: Data? = nil, accept: String = "application/json")
-        async throws(HubError) -> Data
-    {
-        var req = try request(method, path, auth: true, accept: accept)
-        if let body {
-            req.httpBody = body
-            req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        }
+    /// An authenticated request with a raw-bytes answer (the blob route). Returns the response
+    /// body of a 2xx answer; an error answer is parsed like `call` does.
+    func raw(_ method: String, _ path: String, accept: String) async throws(HubError) -> Data {
+        let req = try request(method, path, auth: true, accept: accept)
         let (data, http) = try await perform(req)
         guard (200..<300).contains(http.statusCode) else {
             throw failure(http, data.isEmpty ? .object(JSONObject()) : try? JSON.parse(data))

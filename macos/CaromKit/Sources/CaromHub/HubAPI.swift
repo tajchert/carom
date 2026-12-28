@@ -1,7 +1,7 @@
 import CaromProtocol
 import Foundation
 
-/// Every Hub route from SPEC §6. `HubClient` implements it over HTTPS; tests use fakes.
+/// The Hub routes of SPEC §6 the Mac uses. `HubClient` implements it over HTTPS; tests use fakes.
 /// Methods that need a device token fail with `HubError.missingToken` when there is none.
 public protocol HubAPI: Sendable {
     func info() async throws(HubError) -> HubInfo
@@ -28,10 +28,6 @@ public protocol HubAPI: Sendable {
     func fetchMessages(limit: Int) async throws(HubError) -> MessagePage
     func ack(upTo: Int) async throws(HubError)
 
-    /// `PUT /v1/blobs/:id` with the raw ciphertext (SPEC §6). `ttlS` is clamped by the Hub.
-    func putBlob(id: String, ct: Data, ttlS: Int, msgId: String?) async throws(HubError) -> BlobInfo
-    /// `HEAD /v1/blobs/:id`; `touchTtlS` extends the expiry. False when the Hub answers 404.
-    func headBlob(id: String, touchTtlS: Int?) async throws(HubError) -> Bool
     /// `GET /v1/blobs/:id`; nil when the Hub answers 404.
     func getBlob(id: String) async throws(HubError) -> Data?
 }
