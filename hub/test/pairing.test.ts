@@ -129,14 +129,65 @@ describe("pairing", () => {
     expect(await runDurableObjectAlarm(hubStub())).toBe(false);
   });
 
-  it("keeps a welcomed device when its pairing expires", async () => {
-    const a = await setupFirstDevice();
+  /** A second device that was welcomed but has not fetched the welcome yet. */
+  async function welcomed(a: TestDevice, b = new TestDevice()): Promise<{ b: TestDevice; pairId: string }> {
     const { pair_id } = await call("POST", "/v1/pair/offer", { token: a.token, body: {} });
-    const b = new TestDevice();
     b.token = (await call("POST", "/v1/pair/accept", { body: b.pairRequest(pair_id, secret()) })).token;
     await call("POST", `/v1/pair/${pair_id}/welcome`, { token: a.token, body: { box: FAKE_BOX } });
+    return { b, pairId: pair_id };
+  }
+
+  async function expireAll(): Promise<void> {
     await hubSql("UPDATE pairings SET expires_at = ?", Date.now() - 1);
     await runDurableObjectAlarm(hubStub());
+  }
+
+  it("keeps a welcomed device when its pairing expires", async () => {
+    const a = await setupFirstDevice();
+    const { b, pairId } = await welcomed(a);
+    await call("GET", `/v1/pair/${pairId}/welcome`, { token: b.token });
+    await expireAll();
+    expect(await hubSql("SELECT * FROM pairings")).toEqual([]);
+    await call("GET", "/v1/devices", { token: b.token });
+  });
+
+  it("deletes a welcomed device that never fetched its welcome", async () => {
+    const a = await setupFirstDevice();
+    const { b } = await welcomed(a);
+    const socket = await connect(a);
+    await expireAll();
+    expect(await socket.next()).toEqual({ t: "dir" });
+    socket.ws.close();
+    expect(await hubSql("SELECT * FROM pairings")).toEqual([]);
+    expect((await call("GET", "/v1/devices", { token: a.token })).devices.map((d: Json) => d.id)).toEqual([a.id]);
+    // The same keys can pair again.
+    const again = await welcomed(a, b);
+    expect(await call("GET", `/v1/pair/${again.pairId}/welcome`, { token: b.token })).toEqual({ box: FAKE_BOX });
+  });
+
+  it("still serves the welcome after the inviter is revoked", async () => {
+    const a = await setupFirstDevice();
+    const { b, pairId } = await welcomed(a);
+    await call("DELETE", "/v1/devices/self", { token: a.token });
+    expect(await call("GET", `/v1/pair/${pairId}/welcome`, { token: b.token })).toEqual({ box: FAKE_BOX });
+  });
+
+  it("erases the Hub when the only device left never fetched its welcome", async () => {
+    const a = await setupFirstDevice();
+    await welcomed(a);
+    await call("DELETE", "/v1/devices/self", { token: a.token });
+    await expireAll();
+    expect(await hubSql("SELECT id FROM devices")).toEqual([]);
+    expect((await call("GET", "/v1/info")).setup_done).toBe(false);
+  });
+
+  it("does not let an old welcome delete a device that was revoked and paired again", async () => {
+    const a = await setupFirstDevice();
+    const { b } = await welcomed(a);
+    await call("DELETE", `/v1/devices/${b.id}`, { token: a.token });
+    const { pairId } = await welcomed(a, b);
+    await call("GET", `/v1/pair/${pairId}/welcome`, { token: b.token });
+    await expireAll();
     await call("GET", "/v1/devices", { token: b.token });
   });
 

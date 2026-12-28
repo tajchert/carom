@@ -16,6 +16,7 @@ import {
   insertOffer,
   markAccepted,
   markDone,
+  markFetched,
   type PairingRow,
 } from "../store/pairings";
 import { mintToken, tokenHash } from "../token";
@@ -131,6 +132,7 @@ export const welcomeFetch: Handler = (call) => {
   const p = getPairing(call.hub.sql, call.params.pair_id!);
   if (!p || p.candidate !== callerOf(call).id || p.expires_at <= call.now) throw new HttpError("not_found", "no such pairing");
   if (p.state !== "done" || p.box === null) throw new HttpError("not_found", "welcome not ready");
+  if (!p.fetched) markFetched(call.hub.sql, p.pair_id);
   return ok({ box: JSON.parse(p.box) as unknown });
 };
 

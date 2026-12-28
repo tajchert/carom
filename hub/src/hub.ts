@@ -8,6 +8,7 @@ import { constantTimeEqual } from "./crypto";
 import { utf8 } from "./encoding";
 import { HttpError, errorResponse } from "./errors";
 import { HANDLERS } from "./handlers";
+import { removeDevice } from "./handlers/devices";
 import { applyAck } from "./handlers/messages";
 import { DEVICE_HEADER, TOKEN_HASH_HEADER } from "./headers";
 import { matchRoute, type AuthKind } from "./routes";
@@ -17,7 +18,7 @@ import { earliestBlobExpiry, purgeExpiredBlobs } from "./store/blobs";
 import { getDevice, touchLastSeen, type DeviceRow } from "./store/devices";
 import { earliestMessageExpiry, purgeExpired } from "./store/messages";
 import { SETUP_FINGERPRINT_KEY, SETUP_SEALED_KEY, SPENT_SETUP_KEY, deleteMetaExceptSchema, getMeta, isClaimed, setMeta } from "./store/meta";
-import { earliestPairingExpiry, expirePairings } from "./store/pairings";
+import { earliestPairingExpiry, expirePairings, expireWelcomes } from "./store/pairings";
 import { setupFingerprint } from "./token";
 import { isObject } from "./validate";
 
@@ -140,6 +141,10 @@ export class Hub extends DurableObject<Env> {
     purgeExpired(this.runtime.sql, now);
     purgeExpiredBlobs(this.runtime.sql, now);
     expirePairings(this.runtime.sql, now);
+    for (const id of expireWelcomes(this.runtime.sql, now)) {
+      const device = getDevice(this.runtime.sql, id);
+      if (device) await removeDevice(this.runtime, device, now);
+    }
     await scheduleAlarm(this.ctx.storage);
   }
 

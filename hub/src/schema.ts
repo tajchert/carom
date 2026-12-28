@@ -113,6 +113,12 @@ const MIGRATIONS: readonly string[] = [
     WHERE envelope IS NOT NULL AND seq > devices.cursor
       AND EXISTS (SELECT 1 FROM json_each(messages.recipients) WHERE value = devices.id));
   `,
+  // v8: whether the candidate fetched its welcome; a device that never did is deleted when the
+  // pairing expires. Welcomes from before this version count as fetched.
+  `
+  ALTER TABLE pairings ADD COLUMN fetched INTEGER NOT NULL DEFAULT 0;
+  UPDATE pairings SET fetched = 1 WHERE state = 'done';
+  `,
 ];
 
 /** Tables wiped when SETUP_TOKEN changes (everything except meta.schema_version). */

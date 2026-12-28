@@ -1,6 +1,6 @@
 // Directory (SPEC §5, §6): list, publish record, revoke.
 
-import { callerOf, ok, stillActiveCaller, type Handler } from "../call";
+import { callerOf, ok, stillActiveCaller, type Handler, type HubRuntime } from "../call";
 import { b64decode } from "../encoding";
 import { HttpError } from "../errors";
 import { DEVICE_ID } from "../ids";
@@ -12,6 +12,7 @@ import {
   getDevice,
   listActiveDevices,
   setRecord,
+  type DeviceRow,
 } from "../store/devices";
 import { deleteBlobsOf } from "../store/blobs";
 import { dropRecipient } from "../store/messages";
@@ -48,18 +49,23 @@ export const revoke: Handler = async (call) => {
   const id = param === "self" ? callerOf(call).id : param;
   const device = DEVICE_ID.test(id) ? getDevice(hub.sql, id) : null;
   if (!device) throw new HttpError("not_found", "no such device");
+  await removeDevice(hub, device, call.now);
+  return ok();
+};
 
+/** Deletes a device and everything pending for it, and tells the others. */
+export async function removeDevice(hub: HubRuntime, device: DeviceRow, now: number): Promise<void> {
+  const { id } = device;
   // Without an active device nobody can pair or rekey, so the Hub erases itself and is unclaimed
   // again. Its setup token stays spent, so only a new one can claim it (SPEC §5.4).
   if (device.status === "active" && activeDeviceIds(hub.sql).size === 1) {
     await hub.wipe(getMeta(hub.sql, SETUP_FINGERPRINT_KEY) ?? undefined);
-    return ok();
+    return;
   }
   deleteDevice(hub.sql, id);
-  dropRecipient(hub.sql, id, device.cursor, call.now);
+  dropRecipient(hub.sql, id, device.cursor, now);
   deleteBlobsOf(hub.sql, id);
   deletePairingsOf(hub.sql, id);
   revokeSockets(hub.ctx, id);
   broadcastDir(hub.ctx, id);
-  return ok();
-};
+}

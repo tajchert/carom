@@ -11,6 +11,8 @@ export type PairingRow = {
   mac: string | null;
   pop: string | null;
   box: string | null;
+  /** 1 once the candidate has read its welcome box. */
+  fetched: number;
 };
 
 export const PAIRING_TTL_MS = 5 * 60 * 1000;
@@ -37,6 +39,10 @@ export function markDone(sql: SqlStorage, pairId: string, box: string, expiresAt
   sql.exec("UPDATE pairings SET state = 'done', box = ?, expires_at = ? WHERE pair_id = ?", box, expiresAt, pairId);
 }
 
+export function markFetched(sql: SqlStorage, pairId: string): void {
+  sql.exec("UPDATE pairings SET fetched = 1 WHERE pair_id = ?", pairId);
+}
+
 export function deletePairing(sql: SqlStorage, pairId: string): void {
   sql.exec("DELETE FROM pairings WHERE pair_id = ?", pairId);
 }
@@ -51,12 +57,30 @@ function deleteWithPendingCandidates(sql: SqlStorage, where: string, arg: string
   sql.exec(`DELETE FROM pairings WHERE ${where}`, arg);
 }
 
+/** Expires pairings that were never welcomed; expireWelcomes handles the rest. */
 export function expirePairings(sql: SqlStorage, now: number): void {
-  deleteWithPendingCandidates(sql, "expires_at <= ?", now);
+  deleteWithPendingCandidates(sql, "state != 'done' AND expires_at <= ?", now);
 }
 
-export function deletePairingsOf(sql: SqlStorage, offerer: string): void {
-  deleteWithPendingCandidates(sql, "offerer = ?", offerer);
+/**
+ * Deletes expired welcomes and returns the candidates that never fetched theirs. They hold no
+ * group key and can no longer get one, so the caller removes them.
+ */
+export function expireWelcomes(sql: SqlStorage, now: number): string[] {
+  return sql
+    .exec<{ candidate: string; fetched: number }>("DELETE FROM pairings WHERE state = 'done' AND expires_at <= ? RETURNING candidate, fetched", now)
+    .toArray()
+    .filter((p) => p.fetched === 0)
+    .map((p) => p.candidate);
+}
+
+/**
+ * Drops a removed device's open offers and its own welcome. A welcome it gave stays until it
+ * expires: the new device is active already and still needs the box.
+ */
+export function deletePairingsOf(sql: SqlStorage, deviceId: string): void {
+  deleteWithPendingCandidates(sql, "state != 'done' AND offerer = ?", deviceId);
+  sql.exec("DELETE FROM pairings WHERE state = 'done' AND candidate = ?", deviceId);
 }
 
 export function earliestPairingExpiry(sql: SqlStorage): number | null {

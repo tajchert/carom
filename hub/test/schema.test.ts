@@ -25,6 +25,7 @@ describe("schema migrations", () => {
       sql.exec("CREATE UNIQUE INDEX messages_collapse ON messages (sender, collapse) WHERE collapse IS NOT NULL");
       sql.exec(`INSERT INTO messages VALUES (7, 'dev_a', 'm1', 'c1', '["dev_b"]', '{"x":1}', 123)`);
       sql.exec(LOCKOUTS);
+      sql.exec("ALTER TABLE pairings DROP COLUMN fetched");
       sql.exec("UPDATE meta SET value = '1' WHERE key = 'schema_version'");
 
       migrate(state.storage);
@@ -36,7 +37,7 @@ describe("schema migrations", () => {
       };
     });
     expect(result).toEqual({
-      version: "7",
+      version: "8",
       rows: [{ seq: 7, sender: "dev_a", msg_id: "m1", collapse: "c1", recipients: '["dev_b"]', envelope: '{"x":1}', expires_at: 123 }],
       indexes: ["blobs_expires", "blobs_msg", "messages_collapse", "messages_expires", "pairings_expires"],
       nullable: 0,
@@ -58,6 +59,7 @@ describe("schema migrations", () => {
       sql.exec(`INSERT INTO devices VALUES ('dev_a', 'active', 'sp', 'kp', 'th', 1, 2, 5, '{"r":1}', 'https://p.example/x', 'k', 'a', 9)`);
       sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('vapid', '{}'), ('claimed', '1')");
       sql.exec(LOCKOUTS);
+      sql.exec("ALTER TABLE pairings DROP COLUMN fetched");
       sql.exec("UPDATE meta SET value = '2' WHERE key = 'schema_version'");
 
       migrate(state.storage);
@@ -68,7 +70,7 @@ describe("schema migrations", () => {
       };
     });
     expect(result).toEqual({
-      version: "7",
+      version: "8",
       devices: [{ id: "dev_a", status: "active", sign_pub: "sp", kx_pub: "kp", token_hash: "th", created_at: 1, last_seen: 2, cursor: 5, record: '{"r":1}', pending: 0 }],
       meta: ["claimed", "schema_version"],
     });
@@ -81,6 +83,7 @@ describe("schema migrations", () => {
       sql.exec("DROP TABLE blobs");
       sql.exec("ALTER TABLE devices DROP COLUMN pending");
       sql.exec(LOCKOUTS);
+      sql.exec("ALTER TABLE pairings DROP COLUMN fetched");
       sql.exec("UPDATE meta SET value = '3' WHERE key = 'schema_version'");
       migrate(state.storage);
       return {
@@ -93,7 +96,7 @@ describe("schema migrations", () => {
       };
     });
     expect(result).toEqual({
-      version: "7",
+      version: "8",
       columns: ["id", "owner", "msg_id", "size", "data", "expires_at"],
       indexes: ["blobs_expires", "blobs_msg"],
     });
@@ -110,6 +113,7 @@ describe("schema migrations", () => {
       sql.exec(`INSERT INTO messages (seq, sender, msg_id, collapse, recipients, envelope, expires_at) VALUES
         (1, 'dev_a', 'm1', NULL, '["dev_b","dev_c"]', '{}', 9e12), (2, 'dev_a', 'm2', NULL, '["dev_b"]', '{}', 9e12),
         (3, 'dev_a', 'm3', NULL, '["dev_b","dev_c"]', '{}', 9e12), (4, 'dev_a', 'm4', NULL, '[]', NULL, 9e12)`);
+      sql.exec("ALTER TABLE pairings DROP COLUMN fetched");
       sql.exec("UPDATE meta SET value = '6' WHERE key = 'schema_version'");
       migrate(state.storage);
       return sql.exec("SELECT id, pending FROM devices ORDER BY id").toArray();
@@ -128,11 +132,28 @@ describe("schema migrations", () => {
       sql.exec("ALTER TABLE devices DROP COLUMN pending");
       sql.exec(LOCKOUTS);
       sql.exec("INSERT INTO lockouts VALUES ('setup', 1, 0, 9999999999999)");
+      sql.exec("ALTER TABLE pairings DROP COLUMN fetched");
       sql.exec("UPDATE meta SET value = '4' WHERE key = 'schema_version'");
       migrate(state.storage);
       return sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'lockouts'").toArray();
     });
     expect(tables).toEqual([]);
     expect(DATA_TABLES).not.toContain("lockouts");
+  });
+
+  it("v8 counts welcomes given before it as fetched", async () => {
+    const stub = env.HUB.get(env.HUB.idFromName("migration-test-v8"));
+    const rows = await runInDurableObject(stub, (_hub: Hub, state) => {
+      const sql = state.storage.sql;
+      sql.exec("ALTER TABLE pairings DROP COLUMN fetched");
+      sql.exec("INSERT INTO pairings (pair_id, offerer, state, expires_at) VALUES ('p1', 'dev_a', 'done', 1), ('p2', 'dev_a', 'accepted', 1)");
+      sql.exec("UPDATE meta SET value = '7' WHERE key = 'schema_version'");
+      migrate(state.storage);
+      return sql.exec("SELECT pair_id, fetched FROM pairings ORDER BY pair_id").toArray();
+    });
+    expect(rows).toEqual([
+      { pair_id: "p1", fetched: 1 },
+      { pair_id: "p2", fetched: 0 },
+    ]);
   });
 });
