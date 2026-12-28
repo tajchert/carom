@@ -105,8 +105,19 @@ actor FakeSync: SyncService {
     func cancelPairing(pairId: String) async { cancelled.append(pairId) }
 
     func refreshDirectory() async throws {}
-    func rename(_ name: String) async throws { deviceName = name }
-    func setReceiveRule(_ rule: ReceiveRule?, for type: MessageType) async throws { receiveRules[type.rawValue] = rule }
+    struct PublishFailed: Error {}
+    /// Like `SyncEngine` when publishing fails: the value is saved, then the call throws.
+    var publishFails = false
+    func set(publishFails: Bool) { self.publishFails = publishFails }
+
+    func rename(_ name: String) async throws {
+        deviceName = name
+        if publishFails { throw PublishFailed() }
+    }
+    func setReceiveRule(_ rule: ReceiveRule?, for type: MessageType) async throws {
+        receiveRules[type.rawValue] = rule
+        if publishFails { throw PublishFailed() }
+    }
 
     func send<B: MessageBody>(_ body: B, replyTo: String?, only: Set<String>?) async throws -> SendOutcome {
         sent.append(Sent(type: B.type, body: body.json, replyTo: replyTo, only: only))
@@ -158,7 +169,21 @@ final class FakePresenter: NotificationPresenting {
         state = authorization
         return authorization
     }
-    func authorizationState() async -> Bool? { state }
+    /// Holds the next `authorizationState()` until `releaseState()`, keeping the value it read.
+    var holdsState = false
+    private var held: CheckedContinuation<Void, Never>?
+    func releaseState() {
+        held?.resume()
+        held = nil
+    }
+    func authorizationState() async -> Bool? {
+        let value = state
+        if holdsState {
+            holdsState = false
+            await withCheckedContinuation { held = $0 }
+        }
+        return value
+    }
     func present(_ notification: PresentedNotification, showPhoneName: Bool) async {
         presented.append((notification, showPhoneName))
     }
@@ -176,6 +201,9 @@ final class FakeClipboard: ClipboardWatching {
     var running = false
     var written: [ClipboardItem] = []
     var current: ClipboardItem?
+    var onTooLarge: ((Int) -> Void)?
+    /// Makes `read()` report this many bytes of text, over the limit.
+    var oversized: Int?
     var reads = 0
     /// Bumped by every write, like `NSPasteboard.changeCount`. Tests bump it to fake a copy.
     var changeCount = 0
@@ -192,9 +220,10 @@ final class FakeClipboard: ClipboardWatching {
         clears += 1
         return true
     }
-    func readCurrent() -> ClipboardItem? {
+    func read() -> ClipboardRead {
         reads += 1
-        return current
+        if let oversized { return .tooLarge(bytes: oversized) }
+        return current.map(ClipboardRead.item) ?? .empty
     }
 }
 

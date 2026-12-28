@@ -220,6 +220,7 @@ final class AppModel {
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     @ObservationIgnored private var suppressCopiesUntil = Date.distantPast
     @ObservationIgnored private var watcherRunning = false
+    @ObservationIgnored private var notificationAccessGeneration = 0
     @ObservationIgnored private var sawNetworkPath = false
     @ObservationIgnored private var networkUp = true
     @ObservationIgnored private var liveUpdates: [(id: String, posted: NotificationPosted)] = []
@@ -287,6 +288,7 @@ final class AppModel {
     /// Live only while the socket is connected; attention when the user has to act.
     var menuBarState: MenuBarState {
         if case .keysUnavailable = phase { return .attention }
+        if banners.contains(where: { $0.kind == .revoked }) { return .attention }
         guard phase == .ready else { return .offline }
         if connection == .stopped { return .attention }
         if preferences.paused { return .paused }
@@ -346,6 +348,7 @@ final class AppModel {
             Task { await self.perform(action) }
         }
         clipboard.onCopy = { [weak self] item in self?.clipboardChanged(item) }
+        clipboard.onTooLarge = { [weak self] _ in self?.clipboardTooLarge() }
         wireNotifications()
         observeRealtime()
         if options.systemHooks {
@@ -991,21 +994,30 @@ final class AppModel {
 
     // MARK: Clipboard
 
+    private var sendsCopiesNow: Bool {
+        phase == .ready && automaticClipboard && !preferences.paused && connection != .stopped
+            && options.now() >= suppressCopiesUntil
+    }
+
     func clipboardChanged(_ item: ClipboardItem) {
-        guard phase == .ready, automaticClipboard, !preferences.paused, connection != .stopped,
-              options.now() >= suppressCopiesUntil else { return }
+        guard sendsCopiesNow else { return }
         Task { await sendClipboard(item) }
+    }
+
+    private func clipboardTooLarge() {
+        guard sendsCopiesNow else { return }
+        showStatus(UserMessages.clipboardTooLarge)
     }
 
     /// The menu button and ⌃⌥⌘C: send what is on the clipboard now.
     func sendClipboardNow() async {
         guard phase == .ready else { return }
         trace("clipboard send requested")
-        guard let item = clipboard.readCurrent() else {
-            showStatus(UserMessages.nothingToSend)
-            return
+        switch clipboard.read() {
+        case .item(let item): await sendClipboard(item)
+        case .empty: showStatus(UserMessages.nothingToSend)
+        case .tooLarge: showStatus(UserMessages.clipboardTooLarge)
         }
-        await sendClipboard(item)
     }
 
     func sendClipboard(_ item: ClipboardItem) async {
@@ -1144,14 +1156,22 @@ final class AppModel {
     func setReceive(_ category: ReceiveCategory, from id: String, _ allowed: Bool) async throws {
         let rule = ReceivePolicy.rule(receiveRules[category.primaryType.rawValue], setting: id, allowed: allowed,
                                       devices: directory.map(\.record.id))
-        for type in category.types { try await sync.setReceiveRule(rule, for: type) }
+        var failure: (any Error)?
+        for type in category.types {
+            do { try await sync.setReceiveRule(rule, for: type) } catch { failure = failure ?? error }
+        }
+        // The engine keeps a saved rule when publishing fails, so reload either way.
         receiveRules = await sync.receiveRules
+        if let failure { throw failure }
     }
 
     func rename(_ name: String) async throws {
         let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
         guard !trimmed.isEmpty, trimmed != deviceName else { return }
-        try await sync.rename(trimmed)
+        do { try await sync.rename(trimmed) } catch {
+            deviceName = await sync.deviceName
+            throw error
+        }
         deviceName = await sync.deviceName
     }
 
@@ -1302,12 +1322,20 @@ final class AppModel {
     }
 
     func requestNotificationPermission() async {
-        setNotificationsAllowed(await presenter.requestAuthorization())
+        notificationAccessGeneration += 1
+        let allowed = await presenter.requestAuthorization()
+        // Also drops reads that started while the request was up.
+        notificationAccessGeneration += 1
+        setNotificationsAllowed(allowed)
     }
 
     /// Re-reads the permission: the user may change it in System Settings at any time.
     func refreshNotificationAccess() async {
-        setNotificationsAllowed(await presenter.authorizationState())
+        let generation = notificationAccessGeneration
+        let allowed = await presenter.authorizationState()
+        // A read overtaken by a request may still say "undecided".
+        guard generation == notificationAccessGeneration else { return }
+        setNotificationsAllowed(allowed)
     }
 
     private func setNotificationsAllowed(_ allowed: Bool?) {
@@ -1328,7 +1356,7 @@ final class AppModel {
     /// appear in System Settings › Privacy & Security › Paste from Other Apps (and may show the
     /// system prompt), so the user can choose Always Allow. Nothing is sent or logged.
     func checkClipboardAccess() {
-        _ = clipboard.readCurrent()
+        _ = clipboard.read()
         refreshPasteboardAccess()
     }
 

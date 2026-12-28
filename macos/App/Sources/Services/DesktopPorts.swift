@@ -19,11 +19,12 @@ protocol NotificationPresenting: NativeNotifying {
 @MainActor
 protocol ClipboardWatching: AnyObject {
     var onCopy: ((ClipboardItem) -> Void)? { get set }
+    var onTooLarge: ((_ bytes: Int) -> Void)? { get set }
     var accessBehavior: PasteboardAccess { get }
     func start()
     func stop()
     func write(text: String, sensitive: Bool)
-    func readCurrent() -> ClipboardItem?
+    func read() -> ClipboardRead
     /// The pasteboard change count. Read it right after `write` to remember that write.
     var changeCount: Int { get }
     /// Empties the pasteboard when nothing was copied since `count`. Returns whether it cleared.

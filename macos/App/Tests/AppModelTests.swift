@@ -642,6 +642,37 @@ struct AppModelTests {
         #expect(await h.sync.sent.isEmpty)
     }
 
+    @Test func oversizedClipboardExplains() async {
+        let h = Harness()
+        await h.start()
+        h.clipboard.oversized = 70_000
+        await h.model.sendClipboardNow()
+        #expect(h.model.statusMessage == UserMessages.clipboardTooLarge)
+        #expect(await h.sync.sent.isEmpty)
+    }
+
+    @Test func oversizedCopyExplains() async {
+        let h = Harness()
+        await h.start()
+        h.clipboard.onTooLarge?(70_000)
+        #expect(h.model.statusMessage == UserMessages.clipboardTooLarge)
+    }
+
+    @Test func failedPublishStillShowsTheSavedRuleAndName() async {
+        let h = Harness()
+        await h.start()
+        await h.sync.set(publishFails: true)
+        await #expect(throws: FakeSync.PublishFailed.self) {
+            try await h.model.setReceive(.notifications, from: phoneA, false)
+        }
+        for type in ReceiveCategory.notifications.types {
+            #expect(await h.sync.receiveRules[type.rawValue] == h.model.receiveRules[type.rawValue])
+        }
+        #expect(!h.model.receives(.notifications, from: phoneA))
+        await #expect(throws: FakeSync.PublishFailed.self) { try await h.model.rename("Desk") }
+        #expect(h.model.deviceName == "Desk")
+    }
+
     @Test func sendToRestrictsRecipients() async {
         let h = Harness(directory: [entry(pixel), entry(galaxy)])
         await h.start()
@@ -712,6 +743,7 @@ struct AppModelTests {
         await h.model.handle(event: .revoked)
         #expect(h.model.phase == .onboarding)
         #expect(h.model.banners.map(\.kind) == [.revoked])
+        #expect(h.model.menuBarState == .attention)
         #expect(h.model.windowRequest?.window == .onboarding)
         #expect(h.hotkey.handler == nil)
         #expect(!h.clipboard.running)
@@ -818,6 +850,20 @@ struct AppModelTests {
         #expect(h.model.notificationsAllowed == true)
         h.presenter.state = false
         await h.model.refreshNotificationAccess()
+        #expect(h.model.banners.map(\.kind) == [.notificationsOff])
+    }
+
+    @Test func aStaleReadDoesNotClearTheDeniedBanner() async {
+        let h = Harness()
+        await h.start()
+        h.presenter.holdsState = true
+        let stale = Task { await h.model.refreshNotificationAccess() }
+        await settle()
+        h.presenter.authorization = false
+        await h.model.requestNotificationPermission()
+        h.presenter.releaseState()
+        await stale.value
+        #expect(h.model.notificationsAllowed == false)
         #expect(h.model.banners.map(\.kind) == [.notificationsOff])
     }
 

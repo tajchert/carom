@@ -10,6 +10,7 @@ enum UserMessages {
     static let notificationsOff = "Notifications are off for Carom."
     static let pairingRejected = "A device tried to join but failed the security check. It was turned away."
     static let nothingToSend = "There's no text on the clipboard to send."
+    static let clipboardTooLarge = "Too large to send (60 KB limit)"
     static let noClipboardTargets = "No device takes clipboard items from this Mac. Check Settings › Clipboard."
     static let textTooLarge = "This text is too large to send. The limit is about 60 KB."
     static let queued = "You're offline. Carom will send it when the Hub is reachable."
