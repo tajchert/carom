@@ -30,8 +30,21 @@ unchanged, so these versions work with 1.2.1.
 
 ### 📱 Android app
 
+- **Results show where you are.** Messages in Settings and Devices appear at the bottom of the
+  screen instead of at the top of a long page, and Devices shows when it is loading or busy.
+- **Problems are visible.** Adding a device says when the Hub can't be reached, and a clipboard
+  that can't be sent is reported instead of crashing the app.
+- **Settings without a Hub offer setup** instead of switches that do nothing.
+- **Skipped notifications stay skipped.** With **Only when screen is locked or off**, ones skipped
+  while you used the phone are no longer sent after a restart.
 - **Leaving the Hub completes.** A phone whose earlier attempt stopped halfway no longer stays
   paired with a dead key.
+- **Fewer interruptions.** A failed fetch or media update no longer stops forwarding, a send cut
+  off by a listener restart is finished, and rotating the phone no longer cancels or repeats a
+  clipboard send.
+- **Smaller fixes.** "Last sync" and "Last seen" times stay current, receive rules have plain names
+  and larger touch targets, the keyboard no longer covers the setup code, and warnings on Home
+  take less space.
 
 ### ☁️ Hub
 
