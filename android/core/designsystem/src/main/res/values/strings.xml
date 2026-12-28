@@ -1,6 +1,4 @@
 <resources>
     <string name="navigate_back">Navigate back</string>
-    <string name="retry">Retry</string>
-    <string name="error_title">Something went wrong</string>
     <string name="loading">Loading</string>
 </resources>

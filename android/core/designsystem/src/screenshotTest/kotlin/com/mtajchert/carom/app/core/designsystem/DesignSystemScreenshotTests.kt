@@ -23,13 +23,9 @@ import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
 import com.mtajchert.carom.app.core.designsystem.component.CaromButton
 import com.mtajchert.carom.app.core.designsystem.component.CaromCard
-import com.mtajchert.carom.app.core.designsystem.component.CaromElevatedCard
-import com.mtajchert.carom.app.core.designsystem.component.CaromEmptyState
-import com.mtajchert.carom.app.core.designsystem.component.CaromErrorState
 import com.mtajchert.carom.app.core.designsystem.component.CaromLoadingIndicator
 import com.mtajchert.carom.app.core.designsystem.component.CaromMark
 import com.mtajchert.carom.app.core.designsystem.component.CaromMarkState
-import com.mtajchert.carom.app.core.designsystem.component.CaromOutlinedButton
 import com.mtajchert.carom.app.core.designsystem.component.CaromSmallLoadingIndicator
 import com.mtajchert.carom.app.core.designsystem.component.CaromTextButton
 import com.mtajchert.carom.app.core.designsystem.component.CaromTopAppBar
@@ -56,7 +52,6 @@ fun ButtonsScreenshotTest() {
             CaromButton(onClick = {}, text = "Primary")
             CaromButton(onClick = {}, text = "Loading", isLoading = true)
             CaromButton(onClick = {}, text = "Disabled", enabled = false)
-            CaromOutlinedButton(onClick = {}, text = "Outlined")
             CaromTextButton(onClick = {}, text = "Text")
         }
     }
@@ -75,10 +70,6 @@ fun CardsScreenshotTest() {
                 Text("Standard card", style = MaterialTheme.typography.titleMedium)
                 Text("Supporting content")
             }
-            CaromElevatedCard {
-                Text("Elevated card", style = MaterialTheme.typography.titleMedium)
-                Text("Prominent supporting content")
-            }
         }
     }
 }
@@ -94,29 +85,6 @@ fun LoadingIndicatorsScreenshotTest() {
         ) {
             CaromLoadingIndicator(modifier = Modifier.size(80.dp))
             CaromSmallLoadingIndicator()
-        }
-    }
-}
-
-@PreviewTest
-@Preview(name = "Empty and error", showBackground = true, widthDp = 360, heightDp = 640)
-@Composable
-fun EmptyAndErrorStatesScreenshotTest() {
-    CaromTheme(dynamicColor = false) {
-        Column {
-            CaromEmptyState(
-                icon = Icons.Outlined.Inbox,
-                title = "Nothing here",
-                description = "Create the first item to get started.",
-                actionLabel = "Create item",
-                onAction = {},
-                modifier = Modifier.weight(1f),
-            )
-            CaromErrorState(
-                message = "The content could not be loaded.",
-                onRetry = {},
-                modifier = Modifier.weight(1f),
-            )
         }
     }
 }

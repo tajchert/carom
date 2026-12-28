@@ -6,10 +6,10 @@
 // ## vs core:designsystem
 //
 // - **core:designsystem**: Generic Material 3 components (Button, Card, etc.)
-// - **core:ui**: App-specific components (ConnectionStatusIndicator, CaromSimpleScreen, etc.)
+// - **core:ui**: App-specific components (DeviceFingerprint, CaromSimpleScreen)
 //
 // Components in this module:
-// - Know about domain models (ConnectionStatus, DeviceSummary)
+// - Know about this app's concepts (device fingerprints)
 // - Are reused across multiple features
 // - Build on top of designsystem components
 // =============================================================================
@@ -45,7 +45,6 @@ android {
 
 dependencies {
     // Project modules
-    implementation(projects.core.model)
     implementation(projects.core.designsystem)
 
     // Compose BOM

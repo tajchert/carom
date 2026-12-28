@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -44,84 +45,17 @@ fun CaromCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (onClick != null) {
-        Card(
-            onClick = onClick,
-            modifier = modifier.fillMaxWidth(),
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            ),
-            elevation = CardDefaults.cardElevation(
-                defaultElevation = 0.dp,
-            ),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                content = content,
-            )
-        }
-    } else {
-        Card(
-            modifier = modifier.fillMaxWidth(),
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            ),
-            elevation = CardDefaults.cardElevation(
-                defaultElevation = 0.dp,
-            ),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                content = content,
-            )
-        }
+    val cardModifier = modifier.fillMaxWidth()
+    val shape = RoundedCornerShape(24.dp)
+    val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+    val elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    val body: @Composable ColumnScope.() -> Unit = {
+        Column(modifier = Modifier.padding(16.dp), content = content)
     }
-}
-
-/**
- * Elevated card variant for more prominent content.
- */
-@Composable
-fun CaromElevatedCard(
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
     if (onClick != null) {
-        Card(
-            onClick = onClick,
-            modifier = modifier.fillMaxWidth(),
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ),
-            elevation = CardDefaults.cardElevation(
-                defaultElevation = 4.dp,
-            ),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                content = content,
-            )
-        }
+        Card(onClick = onClick, modifier = cardModifier, shape = shape, colors = colors, elevation = elevation, content = body)
     } else {
-        Card(
-            modifier = modifier.fillMaxWidth(),
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ),
-            elevation = CardDefaults.cardElevation(
-                defaultElevation = 4.dp,
-            ),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                content = content,
-            )
-        }
+        Card(modifier = cardModifier, shape = shape, colors = colors, elevation = elevation, content = body)
     }
 }
 
@@ -143,25 +77,6 @@ private fun CaromCardPreview() {
             )
             Text(
                 text = "This is the card content with some description text.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun CaromElevatedCardPreview() {
-    CaromTheme {
-        CaromElevatedCard(
-            modifier = Modifier.padding(16.dp),
-        ) {
-            Text(
-                text = "Elevated Card",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                text = "This card has higher elevation for more prominence.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }

@@ -12,7 +12,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,32 +67,6 @@ fun CaromButton(
             text = text,
             isLoading = isLoading,
             icon = icon,
-        )
-    }
-}
-
-/**
- * Outlined button variant - for secondary actions.
- *
- * Use this for actions that are less prominent than the primary action.
- */
-@Composable
-fun CaromOutlinedButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    isLoading: Boolean = false,
-    text: String,
-) {
-    OutlinedButton(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
-        enabled = enabled && !isLoading,
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-    ) {
-        CaromButtonContent(
-            text = text,
-            isLoading = isLoading,
         )
     }
 }
@@ -168,18 +141,6 @@ private fun CaromButtonLoadingPreview() {
             onClick = {},
             text = "Loading",
             isLoading = true,
-            modifier = Modifier.padding(16.dp),
-        )
-    }
-}
-
-@Preview(showBackground = true, name = "Outlined Button")
-@Composable
-private fun CaromOutlinedButtonPreview() {
-    CaromTheme {
-        CaromOutlinedButton(
-            onClick = {},
-            text = "Outlined Button",
             modifier = Modifier.padding(16.dp),
         )
     }
