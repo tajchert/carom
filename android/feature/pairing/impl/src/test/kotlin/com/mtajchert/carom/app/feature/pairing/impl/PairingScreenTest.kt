@@ -69,6 +69,16 @@ class PairingScreenTest {
     }
 
     @Test
+    fun `an unreachable hub is named and can be retried`() {
+        show(PairingUiState.ShowingCode(URI, secondsLeft = 272, offline = true))
+        composeRule.onNodeWithText("Can't reach your Hub").performScrollTo().assertIsDisplayed()
+        state = PairingUiState.Confirm("Xq3v9KpL", unreachable = true)
+        composeRule.onNodeWithText("Can't reach your Hub").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Try again").performClick()
+        assertEquals(listOf("approve"), events)
+    }
+
+    @Test
     fun `while approving the answer cannot be changed`() {
         show(PairingUiState.Confirm("Xq3v9KpL", approving = true))
         composeRule.onNodeWithText("Don't add").assertIsNotEnabled()

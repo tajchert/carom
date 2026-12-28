@@ -52,6 +52,16 @@ fun PairingCodeFormFactorsScreenshotTest() = Pairing(PairingUiState.ShowingCode(
 fun PairingConfirmScreenshotTest() = Pairing(PairingUiState.Confirm("Xq3v9KpL"))
 
 @PreviewTest
+@PhoneThemePreviews
+@Composable
+fun PairingCodeOfflineScreenshotTest() = Pairing(PairingUiState.ShowingCode(URI, secondsLeft = 241, offline = true))
+
+@PreviewTest
+@PhoneThemePreviews
+@Composable
+fun PairingConfirmUnreachableScreenshotTest() = Pairing(PairingUiState.Confirm("Xq3v9KpL", unreachable = true))
+
+@PreviewTest
 @LargeFontPreview
 @Composable
 fun PairingConfirmLargeFontScreenshotTest() = Pairing(PairingUiState.Confirm("Xq3v9KpL", approving = true))

@@ -21,6 +21,7 @@
     <string name="feature_pairing_fingerprint_label">Device code</string>
     <string name="feature_pairing_approve">Add device</string>
     <string name="feature_pairing_reject">Don\'t add</string>
+    <string name="feature_pairing_try_again">Try again</string>
 
     <!-- Results -->
     <string name="feature_pairing_added_title">Device added</string>

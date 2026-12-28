@@ -117,7 +117,7 @@ class PairingViewModelTest {
         hub.failures["POST /v1/pair/:id/welcome"] = FakeHub.networkFailure()
         vm.approve()
         runCurrent()
-        assertEquals(confirm.copy(approving = false), vm.uiState.value)
+        assertEquals(confirm.copy(unreachable = true), vm.uiState.value)
 
         vm.approve()
         runCurrent()
@@ -156,7 +156,7 @@ class PairingViewModelTest {
         dropNextWelcomeResponse = true
         vm.approve()
         runCurrent()
-        assertEquals(confirm.copy(approving = false), vm.uiState.value)
+        assertEquals(confirm.copy(unreachable = true), vm.uiState.value)
 
         vm.approve()
         runCurrent()
@@ -315,7 +315,11 @@ class PairingViewModelTest {
         backgroundScope.launch { vm.watch() }
         hub.failures["GET /v1/pair/:id"] = FakeHub.networkFailure()
         advanceTimeBy(2_001)
-        assertTrue(vm.uiState.value is PairingUiState.ShowingCode)
+        assertTrue(vm.code.offline)
+        advanceTimeBy(1_000)
+        assertTrue("the countdown keeps the notice", vm.code.offline)
+        advanceTimeBy(1_000)
+        assertFalse("the next poll clears it", vm.code.offline)
         join(vm.code.uri)
         advanceTimeBy(2_001)
         assertTrue(vm.uiState.value is PairingUiState.Confirm)

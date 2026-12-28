@@ -34,15 +34,20 @@ sealed interface PairingUiState {
      * The QR code is on screen and we wait for the other device. [uri] carries the pair secret:
      * it is only ever drawn, copied on request, and never logged, so [toString] hides it.
      */
-    data class ShowingCode(val uri: String, val secondsLeft: Int) : PairingUiState {
-        override fun toString(): String = "ShowingCode(secondsLeft=$secondsLeft)"
+    data class ShowingCode(val uri: String, val secondsLeft: Int, val offline: Boolean = false) : PairingUiState {
+        override fun toString(): String = "ShowingCode(secondsLeft=$secondsLeft, offline=$offline)"
     }
 
     /**
      * A candidate passed mac, pop and device_id: ask "Add device <fingerprint>?" (docs/CLIENTS.md).
      * The candidate carries no kind; that is only known once the new device publishes its record.
      */
-    data class Confirm(val fingerprint: String, val approving: Boolean = false) : PairingUiState
+    data class Confirm(
+        val fingerprint: String,
+        val approving: Boolean = false,
+        /** The last answer did not reach the Hub; approving again is safe. */
+        val unreachable: Boolean = false,
+    ) : PairingUiState
 
     /** The welcome was posted; the new device finishes on its own. */
     data class Added(val fingerprint: String) : PairingUiState
@@ -147,7 +152,7 @@ class PairingViewModel internal constructor(
             state.value = PairingUiState.Failed(EnrollmentError.EXPIRED)
             false
         } else {
-            if (s is PairingUiState.ShowingCode) state.value = PairingUiState.ShowingCode(current.uri, left)
+            if (s is PairingUiState.ShowingCode) state.value = s.copy(secondsLeft = left)
             true
         }
     }
@@ -155,9 +160,10 @@ class PairingViewModel internal constructor(
     private suspend fun onCheck(current: Invite, check: CandidateCheck) {
         var suspicious = false
         mutex.withLock {
-            if (invite !== current || state.value !is PairingUiState.ShowingCode) return
+            val showing = state.value as? PairingUiState.ShowingCode
+            if (invite !== current || showing == null) return
             when (check) {
-                CandidateCheck.Waiting -> Unit
+                CandidateCheck.Waiting -> state.value = showing.copy(offline = false)
                 is CandidateCheck.Verified -> {
                     candidate = check.candidate
                     state.value = PairingUiState.Confirm(check.fingerprint)
@@ -167,7 +173,9 @@ class PairingViewModel internal constructor(
                     state.value = PairingUiState.Failed(EnrollmentError.VERIFICATION_FAILED)
                 }
                 // A dropped connection is retried on the next poll; anything else ends this code.
-                is CandidateCheck.Failed -> if (check.error != EnrollmentError.UNREACHABLE) {
+                is CandidateCheck.Failed -> if (check.error == EnrollmentError.UNREACHABLE) {
+                    state.value = showing.copy(offline = true)
+                } else {
                     wipe()
                     state.value = PairingUiState.Failed(check.error)
                 }
@@ -185,7 +193,7 @@ class PairingViewModel internal constructor(
             val (current, verified, confirm) = mutex.withLock {
                 val confirm = state.value as? PairingUiState.Confirm ?: return@launch
                 if (confirm.approving) return@launch
-                state.value = confirm.copy(approving = true)
+                state.value = confirm.copy(approving = true, unreachable = false)
                 Triple(invite ?: return@launch, candidate ?: return@launch, confirm)
             }
             val result = enrollment.approve(current, verified)
@@ -194,7 +202,7 @@ class PairingViewModel internal constructor(
                 if (result is EnrollmentResult.Failed && result.error == EnrollmentError.UNREACHABLE &&
                     invite === current && secondsLeft() > 0
                 ) {
-                    state.value = confirm.copy(approving = false)
+                    state.value = confirm.copy(approving = false, unreachable = true)
                     return@withLock
                 }
                 state.value = when (result) {

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DevicesOther
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -158,6 +159,7 @@ private fun ShowingCode(state: PairingUiState.ShowingCode, onCopy: (String) -> U
                 .fillMaxWidth(),
         )
         Countdown(state.secondsLeft)
+        if (state.offline) Unreachable()
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -202,13 +204,28 @@ private fun Countdown(secondsLeft: Int) {
 }
 
 @Composable
+private fun Unreachable() {
+    CaromStateChip(
+        icon = Icons.Outlined.CloudOff,
+        label = stringResource(R.string.feature_pairing_error_unreachable_title),
+        modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        container = MaterialTheme.colorScheme.errorContainer,
+        content = MaterialTheme.colorScheme.onErrorContainer,
+    )
+}
+
+@Composable
 private fun Confirm(state: PairingUiState.Confirm, onApprove: () -> Unit, onReject: () -> Unit) {
     val title = stringResource(R.string.feature_pairing_confirm_title, state.fingerprint)
     PairingStepLayout(
         title = title,
         icon = Icons.Outlined.DevicesOther,
         body = stringResource(R.string.feature_pairing_confirm_body),
-        primary = StepAction(stringResource(R.string.feature_pairing_approve), onApprove, loading = state.approving),
+        primary = StepAction(
+            stringResource(if (state.unreachable) R.string.feature_pairing_try_again else R.string.feature_pairing_approve),
+            onApprove,
+            loading = state.approving,
+        ),
         secondary = StepAction(stringResource(R.string.feature_pairing_reject), onReject, enabled = !state.approving),
     ) {
         Surface(
@@ -229,6 +246,7 @@ private fun Confirm(state: PairingUiState.Confirm, onApprove: () -> Unit, onReje
                 DeviceFingerprint(state.fingerprint)
             }
         }
+        if (state.unreachable) Unreachable()
     }
 }
 
