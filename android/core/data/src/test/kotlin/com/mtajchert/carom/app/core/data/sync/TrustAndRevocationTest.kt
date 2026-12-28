@@ -14,6 +14,7 @@ import com.mtajchert.carom.app.core.protocol.Rekey
 import com.mtajchert.carom.app.core.protocol.RekeyMember
 import com.mtajchert.carom.app.core.protocol.SecureRng
 import com.mtajchert.carom.app.core.testing.hub.FakeHub
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
@@ -467,6 +468,103 @@ class TrustAndRevocationTest {
         assertEquals(RevokeResult.Failed(retryable = true), phone.sync.revoke(phone.id))
         assertFalse(phone.vault.wiped)
         assertTrue(phone.id in h.hub.activeDeviceIds)
+    }
+
+    private suspend fun assertLeft(h: SyncHarness, phone: TestDevice, phoneId: String, mac: TestDevice) {
+        assertTrue(phone.vault.wiped)
+        assertTrue(phone.wipedLocalState)
+        assertEquals(ConnectionStatus.NOT_SET_UP, phone.sync.status.value)
+        assertFalse(phoneId in h.hub.activeDeviceIds)
+        val version = h.hub.keyringVersions.last()
+        assertEquals(setOf(mac.id), version.boxes.keys)
+        mac.sync.refreshDirectory()
+        assertEquals(version.kv, mac.vault.load().currentKey!!.kv)
+        assertEquals(setOf(mac.id), mac.trusted())
+    }
+
+    @Test
+    fun `leaving again after the delete failed finishes the leave without another rekey`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        val phoneId = phone.id
+        h.hub.failures["DELETE /v1/devices/:id"] = FakeHub.networkFailure()
+        assertEquals(RevokeResult.Failed(retryable = true), phone.sync.revoke(phoneId))
+        assertFalse(phone.vault.wiped)
+        // The other device moves on and the phone syncs in between; neither may block the retry.
+        mac.sync.refreshDirectory()
+        phone.sync.refreshDirectory()
+
+        assertEquals(RevokeResult.RevokedSelf, phone.sync.revoke(phoneId))
+        assertEquals(1, h.hub.keyringVersions.size)
+        assertLeft(h, phone, phoneId, mac)
+    }
+
+    @Test
+    fun `leaving resumes after the process died between the rekey and the delete`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        val phoneId = phone.id
+        phone.beforeWipe = { throw CancellationException("process death") }
+        assertTrue(runCatching { phone.sync.revoke(phoneId) }.exceptionOrNull() is CancellationException)
+        assertEquals(1, h.hub.keyringVersions.size)
+        assertTrue(phoneId in h.hub.activeDeviceIds)
+        phone.beforeWipe = {}
+        phone.restart()
+
+        assertEquals(RevokeResult.RevokedSelf, phone.sync.revoke(phoneId))
+        assertEquals(1, h.hub.keyringVersions.size)
+        assertLeft(h, phone, phoneId, mac)
+    }
+
+    @Test
+    fun `leaving again stays retryable while the keyring cannot be read`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        val phoneId = phone.id
+        h.hub.failures["DELETE /v1/devices/:id"] = FakeHub.networkFailure()
+        phone.sync.revoke(phoneId)
+        h.hub.failures["GET /v1/keyring"] = FakeHub.networkFailure()
+        assertEquals(RevokeResult.Failed(retryable = true), phone.sync.revoke(phoneId))
+        assertFalse(phone.vault.wiped)
+
+        assertEquals(RevokeResult.RevokedSelf, phone.sync.revoke(phoneId))
+        assertLeft(h, phone, phoneId, mac)
+    }
+
+    @Test
+    fun `leaving again after the answer to the delete was lost wipes this device`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        val phoneId = phone.id
+        // The delete reaches the Hub, but the phone only sees a network failure.
+        phone.beforeWipe = { client ->
+            client!!.revoke(phoneId)
+            h.hub.failures["DELETE /v1/devices/:id"] = FakeHub.networkFailure()
+        }
+        assertEquals(RevokeResult.Failed(retryable = true), phone.sync.revoke(phoneId))
+        assertFalse(phone.vault.wiped)
+        phone.beforeWipe = {}
+
+        assertEquals(RevokeResult.RevokedSelf, phone.sync.revoke(phoneId))
+        assertLeft(h, phone, phoneId, mac)
+    }
+
+    @Test
+    fun `leaving after another device rekeyed first rekeys on top of its key`() = runTest {
+        val h = SyncHarness(this)
+        val phone = h.setUp()
+        val mac = h.join(phone, "Mac")
+        mac.sync.refreshDirectory()
+        val phoneId = phone.id
+        assertEquals(RekeyResult.Rekeyed(2), mac.sync.rekey())
+
+        assertEquals(RevokeResult.RevokedSelf, phone.sync.revoke(phoneId))
+        assertEquals(listOf(mac.id, phoneId), h.hub.keyringVersions.map { it.by })
+        assertLeft(h, phone, phoneId, mac)
     }
 
     @Test

@@ -89,7 +89,15 @@ class TestDevice(val name: String, val kind: DeviceKind, val hub: FakeHub, val c
         }
     }
 
-    val sync = DefaultCaromSync(
+    var sync = newSync()
+        private set
+
+    /** A new process: a fresh engine over the same stores. */
+    fun restart() {
+        sync = newSync()
+    }
+
+    private fun newSync() = DefaultCaromSync(
         vault = vault,
         hubProvider = hubProvider,
         outbox = outbox,

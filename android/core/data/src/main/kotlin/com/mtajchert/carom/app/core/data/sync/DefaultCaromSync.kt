@@ -924,7 +924,9 @@ class DefaultCaromSync(
 
     /**
      * "Leave hub" (SPEC §5.4): boxes a new key for every other trusted member, but not for this
-     * device, and keeps nothing locally. A lost race (409) learns the winning key and tries again.
+     * device, and keeps nothing locally. A lost race (409) learns the winning key and tries again,
+     * unless a newer version already leaves this device out: usually our own, from a leave whose
+     * delete never went through. We cannot rekey on top of a key we do not hold, and need not to.
      * With no other member there is nobody to protect, so nothing is written ([RekeyResult.NotPaired]).
      */
     private suspend fun rekeyWithoutSelf(s: Session): RekeyResult {
@@ -942,6 +944,15 @@ class DefaultCaromSync(
                 return RekeyResult.Rekeyed(kv)
             } catch (e: HubException.Http) {
                 if (e.code != HubErrorCode.CONFLICT) return RekeyResult.Failed(retryable = failed(e))
+                val newer = try {
+                    s.client.keyring(have = current.kv).mapNotNull(Rekey::parse)
+                } catch (e: HubException) {
+                    return RekeyResult.Failed(retryable = failed(e))
+                }
+                newer.firstOrNull { it.kv > current.kv && s.identity.deviceId !in it.boxes }?.let {
+                    log.log("already_rekeyed_without_self", "kv=${it.kv}")
+                    return RekeyResult.Rekeyed(it.kv)
+                }
                 // Someone else rekeyed first: learn their key (and members), then rekey on top of it.
                 checkKeyringLocked(s)
             } catch (e: HubException) {
@@ -981,7 +992,8 @@ class DefaultCaromSync(
             // keep a key it never held, and only then deletes itself.
             when (val rekey = rekeyWithoutSelf(s)) {
                 is RekeyResult.Rekeyed, RekeyResult.NotPaired -> Unit
-                is RekeyResult.Failed -> return RevokeResult.Failed(rekey.retryable)
+                // A 401 here means an earlier delete went through and only its answer was lost.
+                is RekeyResult.Failed -> if (!syncState.isRejected()) return RevokeResult.Failed(rekey.retryable)
                 RekeyResult.Conflict -> return RevokeResult.Failed(retryable = true)
             }
             // Hooks that talk to the Hub run while the token still works.
