@@ -41,6 +41,8 @@ public actor SyncEngine {
     private var stateDirty = false
     private var persistTask: Task<Void, Never>?
     private var persistGeneration = 0
+    /// Queued messages being posted right now, so overlapping flushes don't post them twice.
+    private var delivering: Set<String> = []
     /// The receiver's view of `state.seen` and `state.sent`, kept between messages so each
     /// message does not copy them. Nil means rebuild from `state`.
     private var receiveLookups: ReceiveLookups?
@@ -717,7 +719,7 @@ public actor SyncEngine {
         prune(now: now)
         let due = state.outbox.filter { $0.nextAttemptAt <= now }.sorted { $0.createdAt < $1.createdAt }
         var outcomes: [SendOutcome] = []
-        for item in due {
+        for item in due where !delivering.contains(item.envelope.msgId) {
             let outcome = await deliver(msgId: item.envelope.msgId)
             outcomes.append(outcome)
             if outcome == .queued { break }  // still offline: keep the order, try later
@@ -726,6 +728,8 @@ public actor SyncEngine {
     }
 
     private func deliver(msgId: String) async -> SendOutcome {
+        guard delivering.insert(msgId).inserted else { return .queued }
+        defer { delivering.remove(msgId) }
         for _ in 0..<4 {
             guard let item = state.outbox.first(where: { $0.envelope.msgId == msgId }) else {
                 return .dropped(code: "gone")

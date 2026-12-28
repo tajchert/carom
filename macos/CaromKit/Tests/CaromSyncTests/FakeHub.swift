@@ -60,6 +60,36 @@ actor FakeHub {
     /// The next `postMessage` calls fail with these errors (transport faults, 5xx, ...).
     func injectPostFailures(_ errors: [HubError]) { injected = errors }
 
+    private var holdingPosts = false
+    private var heldPosts: [CheckedContinuation<Void, Never>] = []
+    var heldPostCount: Int { heldPosts.count }
+
+    /// Posts wait before reaching the Hub until `releasePosts`.
+    func holdPosts() { holdingPosts = true }
+    func releasePosts() {
+        holdingPosts = false
+        for c in heldPosts { c.resume() }
+        heldPosts = []
+    }
+    func waitWhileHeld() async {
+        if holdingPosts { await withCheckedContinuation { heldPosts.append($0) } }
+    }
+
+    enum Route { case devices, keyring, putKeyring, putRecord, revoke }
+    private var failures: [Route: [(error: HubError, afterEffect: Bool)]] = [:]
+
+    /// The next calls of `route` fail, one per error; with `afterEffect` the Hub applies the call
+    /// and only its response is lost.
+    func fail(_ route: Route, _ errors: [HubError], afterEffect: Bool = false) {
+        failures[route, default: []] += errors.map { ($0, afterEffect) }
+    }
+
+    private func failIfInjected(_ route: Route, afterEffect: Bool = false) throws(HubError) {
+        guard let next = failures[route]?.first, next.afterEffect == afterEffect else { return }
+        failures[route]?.removeFirst()
+        throw next.error
+    }
+
     /// Deletes a device behind everyone's back (as another client's revoke would).
     func forceRemove(_ id: String) { devices[id] = nil }
 
@@ -131,6 +161,7 @@ actor FakeHub {
     }
 
     func putKeyring(_ token: String?, _ v: KeyringVersion) throws(HubError) {
+        try failIfInjected(.putKeyring)
         let c = try caller(token)
         guard v.by == c.id else { throw fail(403, "forbidden") }
         let latest = keyring.keys.max()
@@ -139,9 +170,11 @@ actor FakeHub {
         }
         keyring[v.kv] = v.json
         broadcastDir()
+        try failIfInjected(.putKeyring, afterEffect: true)
     }
 
     func getKeyring(_ token: String?, _ have: Int) throws(HubError) -> [JSON] {
+        try failIfInjected(.keyring)
         _ = try caller(token)
         return keyring.keys.sorted().filter { $0 > have }.map { keyring[$0]! }
     }
@@ -210,6 +243,7 @@ actor FakeHub {
     }
 
     func listDevices(_ token: String?) throws(HubError) -> [DeviceListing] {
+        try failIfInjected(.devices)
         _ = try caller(token)
         return devices.values.filter(\.active).sorted { $0.id < $1.id }.map {
             DeviceListing(id: $0.id, signPub: $0.signPub, kxPub: $0.kxPub, createdAt: $0.createdAt, lastSeen: now,
@@ -218,6 +252,7 @@ actor FakeHub {
     }
 
     func putRecord(_ token: String?, _ record: SealedRecord) throws(HubError) {
+        try failIfInjected(.putRecord)
         let c = try caller(token)
         guard record.id == c.id else { throw fail(400, "bad_request") }
         devices[c.id]?.record = record.json
@@ -226,6 +261,7 @@ actor FakeHub {
     }
 
     func revoke(_ token: String?, _ target: String) throws(HubError) {
+        try failIfInjected(.revoke)
         let c = try caller(token)
         let id = target == "self" ? c.id : target
         guard devices[id] != nil else { throw fail(404, "not_found") }
@@ -233,6 +269,7 @@ actor FakeHub {
         for i in messages.indices { messages[i].pending.remove(id) }
         push(id, .revoked)
         broadcastDir(except: id)
+        try failIfInjected(.revoke, afterEffect: true)
     }
 
     func post(_ token: String?, _ envelope: Envelope) throws(HubError) -> PostResult {
@@ -320,7 +357,10 @@ struct FakeHubClient: HubAPI {
     func devices() async throws(HubError) -> [DeviceListing] { try await hub.listDevices(token) }
     func putRecord(_ record: SealedRecord) async throws(HubError) { try await hub.putRecord(token, record) }
     func revoke(deviceId: String) async throws(HubError) { try await hub.revoke(token, deviceId) }
-    func postMessage(_ envelope: Envelope) async throws(HubError) -> PostResult { try await hub.post(token, envelope) }
+    func postMessage(_ envelope: Envelope) async throws(HubError) -> PostResult {
+        await hub.waitWhileHeld()
+        return try await hub.post(token, envelope)
+    }
     func fetchMessages(limit: Int) async throws(HubError) -> MessagePage { try await hub.fetch(token, limit) }
     func ack(upTo: Int) async throws(HubError) { try await hub.ack(token, upTo) }
     func putBlob(id: String, ct: Data, ttlS: Int, msgId: String?) async throws(HubError) -> BlobInfo {

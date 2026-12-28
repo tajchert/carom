@@ -25,7 +25,8 @@ struct TestDevice {
     let secrets: InMemorySecretStore
     let state: InMemoryStateStore
 
-    static func make(_ name: String, kind: DeviceKind = .desktop, hub: FakeHub, caps: [String]? = nil) async -> TestDevice {
+    static func make(_ name: String, kind: DeviceKind = .desktop, hub: FakeHub, caps: [String]? = nil,
+                     retryBaseMs: Int = 50) async -> TestDevice {
         var config = SyncConfiguration(deviceName: name)
         config.kind = kind
         if kind == .phone {
@@ -35,7 +36,7 @@ struct TestDevice {
         if let caps { config.caps = caps }
         config.welcomePollInterval = .milliseconds(10)
         config.pairingTimeout = .seconds(5)
-        config.retryBaseMs = 50
+        config.retryBaseMs = retryBaseMs
         let secrets = InMemorySecretStore()
         let state = InMemoryStateStore()
         let engine = SyncEngine(configuration: config, secrets: secrets, state: state, hub: hub.factory)
