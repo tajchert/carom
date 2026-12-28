@@ -67,12 +67,11 @@ output? `node hub/bin/carom-hub.mjs qr` prints the setup QR again until a device
      automatically, choose **Always Allow** for Carom in **System Settings → Privacy & Security →
      Paste from Other Apps**. Without it you can still send on demand with **⌃⌥⌘C** or
      **Send Clipboard** in the menu.
-   - **Focus status.** macOS asks once, when Carom starts with its own notification panel turned on (the default),
-     whether Carom may see if a Focus is on. Choose **Allow**. While a Focus is on, Carom then
-     shows only the quiet macOS notification. If you refuse, Carom can't see your Focus, so the
-     panel still appears. You can change this later in **System Settings → Privacy & Security →
-     Focus**.
-6. **You're All Set → Add a Phone.** A pairing QR code appears. It's valid for 5 minutes and for one
+   - **Focus.** Release builds can't read whether a Focus is on, so Carom's own banner also shows
+     during a Focus. The quiet macOS copy follows Focus. To keep banners away during a Focus, set
+     **Settings → Notifications → Show notifications as** to **Native only**.
+6. **You're All Set.** Leave **Open Carom at login** on if you want notifications after a restart,
+   then click **Add a Phone**. A pairing QR code appears. It's valid for 5 minutes and for one
    device. Continue on the phone.
 
 ## 3. Add your phone
@@ -103,14 +102,14 @@ open **Settings…** (⌘,) from the menu-bar menu.
 
 | You want to… | How |
 |---|---|
-| Act on a phone notification on the Mac | The card shows the app's own buttons, **Reply** (type a reply or pick a suggestion), **Copy code** (when Carom detects a one-time code), **Dismiss on phone**, and **Copy text**. Click the card to open the notification on the phone. Right-clicking an item in the menu-bar list offers some of the same actions, plus muting the app. See [Actions from Mac](#actions-from-mac) |
+| Act on a phone notification on the Mac | The card shows the app's own buttons, **Reply** (type a reply or pick a suggestion), **Copy code** (when Carom detects a one-time code), **Dismiss on phone**, and **Copy text**. Click a card that has a link to open it in your browser. Right-clicking an item in the menu-bar list offers some of the same actions, plus muting the app. See [Actions from Mac](#actions-from-mac) |
 | Control music from the Mac | The **Now Playing** card in the menu shows what the phone plays, with play/pause, previous, next and a seek bar. It needs **Actions from Mac** on the phone |
 | Answer or decline a call | Incoming calls show a card with **Answer** and **Decline**. The call audio stays on the phone |
 | Choose how notifications look on the Mac | Mac: **Settings → Notifications → Show notifications as**: **Rich** (Carom's panel plus a quiet copy in Notification Center) or **Native only** (plain macOS banners) |
 | Send the Mac clipboard to the phone | Copy (automatic with *Always Allow*, or turn on **Send what I copy automatically** in **Settings → Clipboard**), press **⌃⌥⌘C**, or choose **Send Clipboard** in the menu. **It arrives when you next open Carom on the phone**, or when the phone next sends something. There are no push wake-ups, to save battery |
 | Send the phone clipboard to the Mac | **Send clipboard** on Carom's home screen, the **Send clipboard** Quick Settings tile (add it via Quick Settings → edit ✎), **Share → Send to Carom** (plain text), or the ongoing notification (turn on **Keep a Carom notification with a Send clipboard button** in **Settings → Clipboard**). Android doesn't let apps read the clipboard in the background, so it always takes one tap |
 | Choose which apps forward | Phone: **Settings → Apps**, then **Forward / Hide content / Off** per app. Apps appear after their first notification. *Hide content* sends only the app name, and the Mac shows "Content hidden on your phone". **Ongoing: Forward** lets that app's ongoing notifications through (see below). **Forward only when the screen is locked** is on the same screen. Mac: **Settings → Notifications** turns phones on or off and mutes apps on that Mac only |
-| Pause | Phone: **Settings → Pause notification forwarding**. Mac: **Pause** (then **Resume**) in the menu, or **Pause syncing** in **Settings → General**. While paused, **Send Clipboard** still works |
+| Pause | Phone: **Settings → Pause notification forwarding**. Mac: **Pause Carom** (then **Resume Carom**) in the menu, or **Pause Carom** in **Settings → General**. While paused, **Send Clipboard** still works |
 | Choose who gets your clipboard | Phone: **Settings → Clipboard → Send clipboard to / Receive clipboard from** (or **Any device**). Mac: **Settings → Clipboard → Send To / Receive From**. Devices paired later are only included where **Any device** is on |
 
 Some system apps (Android system, System UI, Settings, Play Store, Google Play services and similar)

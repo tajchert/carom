@@ -65,10 +65,10 @@ choice.
      without it opens a "Carom needs notification access" step with no skip (*Allow notification
      access*, plus the restricted-settings hint and *Open App info*). It moves on to Done by
      itself once access is granted.
-   - macOS: notification permission, plus a pasteboard access explanation (*Always allow*). With
-     *Show notifications as: Rich*, macOS also asks once for Focus status (see
-     [Desktop presentation](#desktop-presentation)).
-7. **Done:** Mac offers *Add a Phone* when it has no phones. When an Android phone set up the Hub
+   - macOS: notification permission, plus a pasteboard access explanation (*Always allow*). In a
+     build that can read Focus status, macOS also asks once for it with *Show notifications as:
+     Rich* (see [Desktop presentation](#desktop-presentation)).
+7. **Done:** Mac offers *Open Carom at login*, and *Add a Phone* when it has no phones. When an Android phone set up the Hub
    (first device), Done says "Add your Mac next" and *Add your Mac* opens the pairing screen
    (back stack Home, Pairing); the Mac then chooses *Get Started* and drops a screenshot of the
    code or pastes it. A phone that joined goes straight to Home.
@@ -210,7 +210,8 @@ the phone. The Mac shows "Content hidden on your phone."
 - Per phone: on or off. This is written into the record's `receive` rules, so the phone stops
   sending.
 - Per app: mute. This is local only.
-- Global: Do Not Disturb follows macOS Focus.
+- Global: Do Not Disturb follows macOS Focus (see *Focus* under
+  [Desktop presentation](#desktop-presentation)).
 
 ### Images
 
@@ -252,10 +253,11 @@ The panel:
   `colorized` fills the card with `color`.
 - New cards are announced to VoiceOver, and every control has a label.
 
-**Focus.** When *Rich* is on, macOS asks once for access to Focus status. While a Focus is
-on, the panel and its sound stay quiet and only the passive native notification posts. If the user
-says no, Carom cannot see the Focus, so the panel still shows and only the native copy follows
-Focus.
+**Focus.** Reading Focus status needs the Communication Notifications entitlement. In a build that
+has it, macOS asks once for access when *Rich* is on, and while a Focus is on the panel and its
+sound stay quiet and only the passive native notification posts. Without the entitlement (release
+builds) or if the user says no, Carom cannot see the Focus, so the panel still shows and only the
+native copy follows Focus. Carom does not ask for access without the entitlement.
 
 **Buttons on a card.** The native notification carries Copy code, Reply, Dismiss on phone and Copy text. The app's own buttons are on the card only.
 

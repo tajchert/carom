@@ -44,7 +44,7 @@ other. Think Pushbullet, but you own the server and nobody (including that serve
 
 | | |
 |---|---|
-| **Rich notifications → Mac** | The whole notification, close to how it looks on the phone: app and large icons, colours, big pictures, conversations with avatars, inbox and progress styles, and grouped stacks. Removed on the phone means removed on the Mac. A quiet copy also goes to Notification Center, and Focus is respected |
+| **Rich notifications → Mac** | The whole notification, close to how it looks on the phone: app and large icons, colours, big pictures, conversations with avatars, inbox and progress styles, and grouped stacks. Removed on the phone means removed on the Mac. A quiet copy also goes to Notification Center |
 | **Act from the Mac** | The app's own buttons, **Reply** inline (with suggested replies), **Dismiss on phone**, and **Copy text** |
 | **Live Updates and progress** | Android 16 Live Updates, progress bars and timers update in place, with an optional menu-bar chip |
 | **Media controls** | A Now Playing card with play/pause, previous, next and seek |
@@ -217,7 +217,8 @@ existing design.
 - **Mac: the rich banner ignores Focus and Do Not Disturb.** The quiet macOS copy follows Focus,
   but Carom's own banner still shows. To hide it during a Focus, Carom has to read the Focus status,
   which needs the Communication Notifications entitlement. That entitlement requires Developer ID
-  signing, and release builds are ad-hoc signed. Workaround: set **Show notifications as** to
+  signing, and release builds don't carry it, so Carom doesn't ask for Focus access and says in
+  Settings that its banner also shows during a Focus. Workaround: set **Show notifications as** to
   **Native only** in Settings.
 
 ## License

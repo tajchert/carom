@@ -509,7 +509,7 @@ Errors use the form `{"error": {"code": "snake_case", "message": "…"}}`, with 
 |---|---|---|
 | `GET /v1/info` | none | → `{name:"carom-hub", protocol:1, version, setup_done, jurisdiction}`. `jurisdiction` is `"eu"` or `null`. |
 | `POST /v1/setup` | none | `{setup_token, sign_pub, kx_pub}` → `{device_id, token}`. Only works once, except for the repeat below. |
-| `PUT /v1/keyring` | device | `{kv, by, boxes, sig}` → `{}`, or 409 with `{kv: newest}` if `kv` is not newest+1 |
+| `PUT /v1/keyring` | device | `{kv, by, boxes, sig}` → `{}`, 400 `bad_request` if `sig` does not verify against the caller's signing key, or 409 with `{kv: newest}` if `kv` is not newest+1 |
 | `GET /v1/keyring?have=N` | device | → `{versions:[{kv, by, sig, boxes:{id:{epk,ct}}}]}` with every box of each newer version |
 | `POST /v1/pair/offer` | device | `{}` → `{pair_id, expires_at}` (5 minutes) |
 | `GET /v1/pair/:pair_id` | offerer | → `{status:"waiting"\|"accepted"\|"done", candidate?:{device_id, sign_pub, kx_pub, mac, pop}}` |
@@ -753,6 +753,9 @@ the user the phone is asleep after 30 seconds without a result.
 - `last_seen` is written at most once every 10 minutes per device. It is updated by
   authenticated HTTP requests, WebSocket connects and `ack` frames.
 - Unclaimed pairings expire after 5 minutes. A pending device whose pairing expired is deleted.
+  A welcomed pairing expires 5 minutes after the welcome was posted. A device that has not
+  fetched its welcome by then is deleted, as if revoked, since it can no longer get the group
+  key.
 - A blob is deleted at its own expiry, when the message it was uploaded with is superseded,
   or when its uploader is revoked. Changing `SETUP_TOKEN` (Hub reset, §6) deletes every blob.
 - The Hub uses one alarm, scheduled for the earliest expiry of any message, pairing or blob,

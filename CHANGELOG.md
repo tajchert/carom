@@ -1,8 +1,45 @@
 # Changelog
 
 All notable changes to Carom are listed here. Versions apply to the whole project: the Android app,
-the Mac app and the Hub are released together under one `vX.Y.Z` tag. Mac-only updates use a
-`macos-vX.Y.Z` tag and leave the Android app and Hub versions unchanged.
+the Mac app and the Hub are released together under one `vX.Y.Z` tag.
+
+## [Unreleased]
+
+Fixes and polish from a review of the whole project. The Hub API and message formats are
+unchanged, so these versions work with 1.2.1.
+
+### 💻 Mac app
+
+- **The menu-bar icon tells the truth.** It looks live only while connected; connecting, asleep
+  and offline no longer look connected, and unreadable keys show the attention icon.
+- **Add a phone and open at login.** The menu offers **Add a Phone** when none is paired, and the
+  last setup step offers **Open Carom at login**.
+- **Problems are visible.** A denied notification permission shows in the menu, waking without a
+  network says so, and copied text that is too large to send is reported as such.
+- **Unpairing starts over cleanly.** Once the keys are erased, setup returns to Welcome.
+- **Clearer wording.** Pause is **Pause Carom** everywhere, and Carom no longer asks for Focus
+  access or claims to respect Focus in builds that can't read it.
+- **No lost messages.** A message that arrives while a key or device refresh fails is held and
+  retried instead of dropped.
+- **Removing a device finishes.** A failed key change is retried, a just-paired device is not left
+  out of the new key, and a failed name or setting change is published again.
+- **Sends catch up.** Queued items go out as soon as the connection is back, each only once.
+- **Smaller fixes.** Notification rows work with VoiceOver, QR images are read without freezing
+  the window, the code-access beacon restarts after a Bluetooth reset, a reset removes every
+  Keychain item, and the app wakes less often when idle.
+
+### 📱 Android app
+
+- **Leaving the Hub completes.** A phone whose earlier attempt stopped halfway no longer stays
+  paired with a dead key.
+
+### ☁️ Hub
+
+- **Pairing can't leave a ghost device.** A newly approved device keeps its welcome even if the
+  inviting device is removed, and is deleted if it never fetches it.
+- **Bad key changes are refused** before they can block the next one.
+- **Better deploy errors.** A missing `workers.dev` subdomain now shows what to do.
+- **Fewer storage reads** per request, and for devices that mostly send.
 
 ## [1.2.1] - 2026-12-21
 
@@ -306,6 +343,17 @@ encrypted, through a small Hub that runs on your own Cloudflare account on the f
 - **Free plan quota.** A flood of requests from many addresses can use up the Free plan's 100k daily
   requests, and the Hub then pauses until the next day. Your data stays safe.
 
+[1.2.1]: https://github.com/tajchert/carom/releases/tag/v1.2.1
+[1.1.3]: https://github.com/tajchert/carom/releases/tag/macos-v1.1.3
+[1.1.2]: https://github.com/tajchert/carom/releases/tag/macos-v1.1.2
+[1.1.1]: https://github.com/tajchert/carom/releases/tag/macos-v1.1.1
+[1.1.0]: https://github.com/tajchert/carom/releases/tag/v1.1.0
+[1.0.9]: https://github.com/tajchert/carom/releases/tag/v1.0.9
+[1.0.8]: https://github.com/tajchert/carom/releases/tag/v1.0.8
+[1.0.7]: https://github.com/tajchert/carom/releases/tag/v1.0.7
+[1.0.6]: https://github.com/tajchert/carom/releases/tag/v1.0.6
+[1.0.5]: https://github.com/tajchert/carom/releases/tag/v1.0.5
+[1.0.4]: https://github.com/tajchert/carom/releases/tag/v1.0.4
 [1.0.3]: https://github.com/tajchert/carom/releases/tag/v1.0.3
 [1.0.2]: https://github.com/tajchert/carom/releases/tag/v1.0.2
 [1.0.1]: https://github.com/tajchert/carom/releases/tag/v1.0.1

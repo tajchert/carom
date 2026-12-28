@@ -11,7 +11,7 @@ Phone-to-Mac notification and clipboard sync through a self-hosted Cloudflare Hu
 - `docs/images/` — README images, rendered by `macos/App/Tools/readme-images.sh` (the Android shots come from Compose screenshot-test references).
 
 ## Build and test (run narrowly)
-- Hub, from `hub/`: `npm ci`, `npm run typecheck`, `npm test`. Protocol, from `protocol/ts/`: `npm ci`, `npm test`.
+- Hub and protocol: `npm ci` from the repo root (npm workspaces; running it inside one workspace drops the other's dependencies), then `npm run typecheck` and `npm test` in `hub/`, `npm test` in `protocol/ts/`.
 - Android needs `export ANDROID_HOME=$HOME/Library/Android/sdk` and `export JAVA_HOME=$(/usr/libexec/java_home -v 21)` when no `android/local.properties` exists.
 - Android, from `android/`: `./gradlew :feature:home:impl:testDebugUnitTest`, `./gradlew :<module>:updateDebugScreenshotTest` / `validateDebugScreenshotTest`, `./gradlew :app:assembleDebug`. See `android/docs/SCREENSHOT_TESTING.md`.
 - CaromKit, from `macos/CaromKit/`: `swift test --filter <Suite>`.

@@ -46,9 +46,22 @@ SHA-256: da44b2efba8cc35ee2f6e165ca3619d6b6fba1b3cd20a66da09fd58099cae279
    The certificate DN and SHA-256 must match the values above.
 6. Commit, then tag and push: `git tag v<version> && git push origin v<version>`.
 
-The tag runs `.github/workflows/release.yml`: unit tests, a check that the tag matches all three versions, the signed build, certificate verification, a checksum, and a GitHub Release titled `Carom <version>` with `carom-android-<version>.apk`, its `.sha256`, and the changelog section plus install steps as notes. Pushing the same tag again replaces the assets and notes. The workflow also builds the Mac app (universal, ad-hoc signed, not notarized) on a `macos-26` runner and attaches `Carom-<version>-macos.zip` with its `.sha256`.
+The tag runs `.github/workflows/release.yml` in three jobs, each waiting for the one before:
 
-After the release is published, update `Casks/carom.rb` in [tajchert/homebrew-tap](https://github.com/tajchert/homebrew-tap): set `version` and `sha256` (from the zip's `.sha256` asset) and push. **Run workflow** on the Actions tab performs a dry run that only uploads a workflow artifact.
+1. A check that the tag matches all the versions (including the committed Xcode project), then the Hub typecheck and tests and the protocol tests.
+2. On a `macos-26` runner: CaromKit and Mac app tests, then the universal Mac app.
+3. Android unit tests, the signed APK, certificate verification, checksums, and a GitHub Release titled `Carom <version>` with `carom-android-<version>.apk`, `Carom-<version>-macos.zip`, their `.sha256` files, and the changelog section plus install steps as notes.
+
+Pushing the same tag again replaces the assets and notes. **Run workflow** on the Actions tab performs a dry run that only uploads workflow artifacts.
+
+The Mac app is ad-hoc signed and not notarized, unless all of these secrets are set; then it is signed with the Developer ID certificate, notarized and stapled. Setting only some of them fails the job.
+
+- `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `APPLE_TEAM_ID`
+- `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID`, `NOTARY_KEY_P8_BASE64`
+
+## Update the Homebrew cask
+
+This step is manual, and required: until it is done, `brew install --cask tajchert/tap/carom` (which the release notes and README tell users to run) installs the previous version. As soon as the release is published, update `Casks/carom.rb` in [tajchert/homebrew-tap](https://github.com/tajchert/homebrew-tap): set `version` and `sha256` (from the zip's `.sha256` asset) and push.
 
 ## Retain artifacts
 
