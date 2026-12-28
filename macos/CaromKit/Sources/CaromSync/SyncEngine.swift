@@ -1267,14 +1267,12 @@ public actor SyncEngine {
         throw SyncError.rekeyFailed
     }
 
-    /// Whether an earlier try to leave already wrote a keyring version without this device.
+    /// Whether a newer keyring version already leaves this device out: our own, from an earlier
+    /// try to leave, or a peer's. We cannot rekey on top of a key we do not hold, and need not to.
     private func hasLeftKeyring(since kv: Int) async throws -> Bool {
         let versions = try await requireHub().keyring(have: kv)
-        guard let identity = secrets?.identity else { throw SyncError.notConfigured }
-        return versions.compactMap(KeyringVersion.init(json:)).contains {
-            $0.by == identity.deviceId && $0.boxes[identity.deviceId] == nil
-                && Rekey.verifySignature($0, bySignPub: identity.signPub)
-        }
+        guard let selfId = secrets?.identity.deviceId else { throw SyncError.notConfigured }
+        return versions.compactMap(KeyringVersion.init(json:)).contains { $0.kv > kv && $0.boxes[selfId] == nil }
     }
 
     /// This device was revoked (a `revoked` frame, close code 4001, or our own revoke): wipe

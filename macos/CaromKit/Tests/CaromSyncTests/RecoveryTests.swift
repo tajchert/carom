@@ -306,6 +306,19 @@ struct RecoveryTests {
         #expect(await hub.keyringVersions() == [2])
     }
 
+    @Test("this device can leave after a peer already rekeyed without it")
+    func leaveAfterPeerRekeyedWithoutUs() async throws {
+        let (hub, mac, phone) = try await pairedDevices()
+        let macId = await mac.id
+        // The phone has not republished, so the Mac still counts it as a member under the old key.
+        await hub.fail(.putRecord, [offline])
+        try await phone.engine.rekey(excluding: [macId])
+        try await mac.engine.revoke(deviceId: macId)
+        #expect(await !mac.engine.isConfigured)
+        #expect(await hub.activeIds() == [await phone.id])
+        #expect(await hub.keyringVersions() == [2])
+    }
+
     // MARK: Messages that need a directory refresh
 
     /// The phone rekeys and sends under the new key, which the Mac has not fetched yet.
