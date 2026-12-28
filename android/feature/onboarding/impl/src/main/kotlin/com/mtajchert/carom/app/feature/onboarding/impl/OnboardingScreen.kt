@@ -13,7 +13,9 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -186,7 +188,7 @@ fun OnboardingContent(
             CaromTopAppBar(title = "", onNavigationClick = if (step.canGoBack()) actions.onBack else null)
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             when (step) {
                 OnboardingStep.Welcome -> WelcomeStep(actions)
                 is OnboardingStep.Scan -> ScanStep(step, camera, actions, cameraPreview)

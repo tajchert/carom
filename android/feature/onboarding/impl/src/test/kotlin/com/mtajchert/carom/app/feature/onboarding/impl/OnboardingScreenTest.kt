@@ -1,8 +1,10 @@
 package com.mtajchert.carom.app.feature.onboarding.impl
 
+import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -15,12 +17,16 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mtajchert.carom.app.core.data.sync.Clock
 import com.mtajchert.carom.app.core.designsystem.theme.CaromTheme
 import com.mtajchert.carom.app.core.testing.hub.FakeHub
 import com.mtajchert.carom.app.feature.notifications.api.CodeForwardingState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,6 +74,33 @@ class OnboardingScreenTest {
                 permissions = permissions,
             )
         }
+    }
+
+    @Test
+    fun `the keyboard does not cover Continue`() {
+        lateinit var view: View
+        composeRule.setContent {
+            view = LocalView.current
+            CaromTheme {
+                OnboardingContent(
+                    step = OnboardingStep.Scan(),
+                    actions = OnboardingActions(),
+                    camera = CameraAccess.NEEDS_PERMISSION,
+                    permissions = PermissionStatus(false, false, false, showRestrictedSettingsHint = false),
+                )
+            }
+        }
+        val keyboard = 300
+        composeRule.runOnUiThread {
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard))
+                .build()
+            ViewCompat.dispatchApplyWindowInsets(view, insets)
+        }
+        composeRule.waitForIdle()
+
+        val button = composeRule.onNodeWithText("Continue").fetchSemanticsNode().boundsInRoot
+        assertTrue("$button", button.bottom <= view.height - keyboard)
     }
 
     @Test
