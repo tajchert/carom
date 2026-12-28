@@ -168,7 +168,7 @@ public final class NotificationCoordinator {
     }
 
     private func pruneDismissed() {
-        let window = Double(options.dismissedEchoWindow.components.seconds), at = now()
+        let window = options.dismissedEchoWindow.seconds, at = now()
         dismissedAfterAction = dismissedAfterAction.filter { at.timeIntervalSince($0.value) < window }
     }
 
@@ -410,7 +410,7 @@ public final class NotificationCoordinator {
     /// Forgets cards past `maxCardAge`, then the oldest past `maxCards`. Cards on the panel stay.
     /// Trimmed cards leave Notification Center too, so a click there can't open a forgotten card.
     private func trimCards(keeping newest: String) {
-        let cutoff = now().addingTimeInterval(-Double(options.maxCardAge.components.seconds))
+        let cutoff = now().addingTimeInterval(-options.maxCardAge.seconds)
         for (id, card) in cards where card.receivedAt < cutoff && id != newest && !onPanel.contains(id) {
             trim(card)
         }

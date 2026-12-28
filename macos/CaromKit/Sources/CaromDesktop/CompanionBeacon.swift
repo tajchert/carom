@@ -1,3 +1,4 @@
+import CaromProtocol
 import CoreBluetooth
 import Foundation
 import Observation
@@ -88,8 +89,7 @@ public final class CompanionBeacon: NSObject {
             finish(.failed)
             return
         }
-        let seconds = Double(Self.duration.components.seconds)
-        state = .advertising(until: Date().addingTimeInterval(seconds))
+        state = .advertising(until: Date().addingTimeInterval(Self.duration.seconds))
         timeout = Task { [weak self] in
             try? await Task.sleep(for: Self.duration)
             guard !Task.isCancelled else { return }

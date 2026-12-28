@@ -97,3 +97,10 @@ extension Data {
     /// The first `n` bytes, as a new zero-based `Data`.
     func prefixData(_ n: Int) -> Data { Data(self.prefix(n)) }
 }
+
+extension Duration {
+    package var seconds: Double {
+        let c = components
+        return Double(c.seconds) + Double(c.attoseconds) / 1e18
+    }
+}

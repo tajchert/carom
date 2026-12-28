@@ -1,3 +1,4 @@
+import CaromProtocol
 import Foundation
 import Network
 
@@ -65,7 +66,7 @@ public final class NetworkPathObserver: Sendable {
         let (stream, continuation) = AsyncStream.makeStream(of: NetworkPath.self, bufferingPolicy: .bufferingNewest(1))
         updates = stream
         let filter = FilterBox()
-        let delay = Double(settle.components.seconds) + Double(settle.components.attoseconds) / 1e18
+        let delay = settle.seconds
         // The handler and the settle timer both run on `queue`, so the filter needs no lock.
         monitor.pathUpdateHandler = { path in
             let generation = filter.value.update(NetworkPath(path))
