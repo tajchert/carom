@@ -1,4 +1,4 @@
-import { runDurableObjectAlarm } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   FAKE_BOX,
@@ -13,6 +13,8 @@ import {
   wipeHub,
   type Json,
 } from "./helpers";
+import type { HubRuntime } from "../src/call";
+import type { Hub } from "../src/hub";
 
 beforeEach(wipeHub);
 
@@ -177,6 +179,25 @@ describe("pairing", () => {
     await welcomed(a);
     await call("DELETE", "/v1/devices/self", { token: a.token });
     await expireAll();
+    expect(await hubSql("SELECT id FROM devices")).toEqual([]);
+    expect((await call("GET", "/v1/info")).setup_done).toBe(false);
+  });
+
+  it("removes the never-fetched device on the alarm retry when the wipe throws", async () => {
+    const a = await setupFirstDevice();
+    const { b } = await welcomed(a);
+    await call("DELETE", "/v1/devices/self", { token: a.token });
+    await hubSql("UPDATE pairings SET expires_at = ?", Date.now() - 1);
+    await runInDurableObject(hubStub(), async (hub: Hub) => {
+      const runtime: HubRuntime = Reflect.get(hub, "runtime");
+      const wipe = runtime.wipe;
+      runtime.wipe = () => Promise.reject(new Error("storage failed"));
+      await expect(hub.alarm()).rejects.toThrow("storage failed");
+      runtime.wipe = wipe;
+    });
+    expect(await hubSql("SELECT id FROM devices")).toEqual([{ id: b.id }]);
+
+    await runDurableObjectAlarm(hubStub());
     expect(await hubSql("SELECT id FROM devices")).toEqual([]);
     expect((await call("GET", "/v1/info")).setup_done).toBe(false);
   });

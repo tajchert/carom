@@ -64,13 +64,18 @@ export function expirePairings(sql: SqlStorage, now: number): void {
 
 /**
  * Deletes expired welcomes and returns the candidates that never fetched theirs. They hold no
- * group key and can no longer get one, so the caller removes them.
+ * group key and can no longer get one, so the caller removes them. Their pairings go with the
+ * device, so a removal that fails is found again by the next alarm.
  */
 export function expireWelcomes(sql: SqlStorage, now: number): string[] {
+  sql.exec(
+    `DELETE FROM pairings WHERE state = 'done' AND expires_at <= ?
+     AND (fetched = 1 OR candidate NOT IN (SELECT id FROM devices))`,
+    now,
+  );
   return sql
-    .exec<{ candidate: string; fetched: number }>("DELETE FROM pairings WHERE state = 'done' AND expires_at <= ? RETURNING candidate, fetched", now)
+    .exec<{ candidate: string }>("SELECT candidate FROM pairings WHERE state = 'done' AND expires_at <= ?", now)
     .toArray()
-    .filter((p) => p.fetched === 0)
     .map((p) => p.candidate);
 }
 
