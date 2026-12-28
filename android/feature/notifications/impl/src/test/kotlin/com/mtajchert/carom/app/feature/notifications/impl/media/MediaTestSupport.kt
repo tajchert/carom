@@ -16,7 +16,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
-import java.util.Optional
 
 val ART_REF = MessageBodies.BlobRef(id = "art-1", key = "k", mime = "image/webp", size = 3, hash = "h", w = 192, h = 192)
 
@@ -124,7 +123,7 @@ class MediaHarness(private val context: Context) {
     var locked = false
 
     fun start(scope: TestScope): MediaBridge {
-        val bridge = MediaBridge(source, sync, scheduler, uploader, apps, prefs, Optional.of(signal), { hold })
+        val bridge = MediaBridge(source, sync, scheduler, uploader, apps, prefs, signal, { hold })
         bridge.start(
             scope.backgroundScope,
             object : ForwardingEnvironment {

@@ -22,7 +22,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -52,7 +51,7 @@ class MediaBridge @Inject constructor(
     private val uploader: MediaArtUploader,
     private val apps: NotificationAppsRepository,
     private val preferences: UserPreferencesRepository,
-    private val activity: Optional<ActivitySignal>,
+    private val activity: ActivitySignal,
     // Lazy: the window is built from the sync engine, whose handlers reach back to this bridge.
     private val hold: dagger.Lazy<ActionWindowHold>,
 ) {
@@ -143,7 +142,7 @@ class MediaBridge @Inject constructor(
         if (command == MediaControls.SEEK && (positionMs == null || positionMs < 0)) return CommandOutcome.BAD_ARGUMENT
         if (command !in tracked.handle.snapshot().controls) return CommandOutcome.UNSUPPORTED
         val done = tracked.handle.perform(command, positionMs)
-        activity.ifPresent { it.onActivity() }
+        activity.onActivity()
         return if (done) CommandOutcome.DONE else CommandOutcome.UNSUPPORTED
     }
 
@@ -322,7 +321,7 @@ class MediaBridge @Inject constructor(
             SendResult.TooLarge -> r.env.log("media_too_large")
             is SendResult.Sent, SendResult.NoRecipients, SendResult.NotPaired -> Unit
         }
-        activity.ifPresent { it.onActivity() }
+        activity.onActivity()
     }
 
     companion object {

@@ -11,7 +11,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import java.util.Optional
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NotificationForwarderFactoryTest {
@@ -20,7 +19,7 @@ class NotificationForwarderFactoryTest {
         key = "k", packageName = "com.chat", appLabel = "Chat", postedAt = 1, importance = 3, title = "t", text = "x",
     )
 
-    private fun factory(activity: Optional<ActivitySignal>) = NotificationForwarder.Factory(
+    private fun factory(activity: ActivitySignal) = NotificationForwarder.Factory(
         sync = fake,
         scheduler = FakeSyncWorkScheduler(),
         apps = FakeNotificationAppsRepository(),
@@ -49,15 +48,8 @@ class NotificationForwarderFactoryTest {
             override fun onActivity() = Unit
         }
         fake.nextSendResult = SendResult.Sent("01a1268a-e800-7000-8000-000000000000", setOf("mac"))
-        factory(Optional.of(signal)).create(backgroundScope, env()).onPosted(snapshot.key) { snapshot }
+        factory(signal).create(backgroundScope, env()).onPosted(snapshot.key) { snapshot }
         runCurrent()
         assertEquals(listOf(setOf("mac")), heard)
-    }
-
-    @Test
-    fun `without a bound signal forwarding still works`() = runTest {
-        factory(Optional.empty()).create(backgroundScope, env()).onPosted(snapshot.key) { snapshot }
-        runCurrent()
-        assertEquals(1, fake.sent.size)
     }
 }

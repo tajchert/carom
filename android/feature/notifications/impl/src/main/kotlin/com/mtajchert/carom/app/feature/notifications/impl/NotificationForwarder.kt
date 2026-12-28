@@ -18,7 +18,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.Optional
 import javax.inject.Inject
 
 /** What the forwarder needs from the platform; [CaromListenerService] supplies the Android one. */
@@ -31,13 +30,6 @@ interface ForwardingEnvironment {
 
     /** Codes and ids only; never content. */
     fun log(event: String, detail: String? = null) = Unit
-}
-
-/** Used until the action window (M3) is bound. */
-internal object NoActivitySignal : ActivitySignal {
-    override fun onForwarded(online: Set<String>) = Unit
-
-    override fun onActivity() = Unit
 }
 
 /**
@@ -72,7 +64,7 @@ class NotificationForwarder(
     private val throttle: UpdateThrottle = UpdateThrottle(),
     private val images: ImageLoader = ImageLoader.None,
     private val uploader: BlobUploader = BlobUploader.None,
-    private val activity: ActivitySignal = NoActivitySignal,
+    private val activity: ActivitySignal,
     private val filtered: FilteredKeys = FilteredKeys(),
 ) {
     private sealed interface Event {
@@ -514,7 +506,7 @@ class NotificationForwarder(
         private val forwarded: ForwardedKeys,
         private val images: ImageLoader,
         private val uploader: BlobUploader,
-        private val activity: Optional<ActivitySignal>,
+        private val activity: ActivitySignal,
         private val filtered: FilteredKeys,
     ) {
         fun create(scope: CoroutineScope, env: ForwardingEnvironment) = NotificationForwarder(
@@ -527,7 +519,7 @@ class NotificationForwarder(
             env = env,
             images = images,
             uploader = uploader,
-            activity = activity.orElse(NoActivitySignal),
+            activity = activity,
             filtered = filtered,
         )
     }
