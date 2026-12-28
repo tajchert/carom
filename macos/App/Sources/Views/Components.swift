@@ -161,15 +161,22 @@ enum CodeInput {
                 return .uri(uri)
             }
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
-               let url = await loadFileURL(provider), let uri = uri(fromFile: url) {
+               let url = await loadFileURL(provider),
+               let uri = await detached({ uri(fromFile: url) }) {
                 return .uri(uri)
             }
             if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
-               let data = await loadData(provider, type: .image), let uri = uri(fromImageData: data) {
+               let data = await loadData(provider, type: .image),
+               let uri = await detached({ uri(fromImageData: data) }) {
                 return .uri(uri)
             }
         }
         return .noCode
+    }
+
+    /// Vision takes a while on a full-size photo, so it runs off the main thread.
+    private static func detached(_ decode: @escaping @Sendable () -> String?) async -> String? {
+        await Task.detached(priority: .userInitiated, operation: decode).value
     }
 
     @MainActor private static func loadData(_ provider: NSItemProvider, type: UTType) async -> Data? {
@@ -191,13 +198,13 @@ enum CodeInput {
     }
 
     /// Shows an Open panel for an image and decodes it.
-    @MainActor static func openImage() -> Result? {
+    @MainActor static func openImage() async -> Result? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         panel.message = "Choose a screenshot or photo of the QR code."
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        return uri(fromFile: url).map(Result.uri) ?? .noCode
+        return await detached({ uri(fromFile: url) }).map(Result.uri) ?? .noCode
     }
 }
 

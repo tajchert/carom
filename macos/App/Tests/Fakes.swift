@@ -280,7 +280,7 @@ struct Harness {
 
     init(directory: [DirectoryEntry] = [entry(record(phoneA, "Pixel", kind: .phone))],
          access: PasteboardAccess = .alwaysAllow, onboarded: Bool = true, configured: Bool = true,
-         keyRetryDelays: [Duration] = []) {
+         keyRetryDelays: [Duration] = [], readsFocus: Bool = false) {
         var prefs = Preferences()
         prefs.onboardingComplete = onboarded
         var settings: [String: JSON] = [:]
@@ -291,6 +291,7 @@ struct Harness {
         self.clock = clock
         var options = AppModel.Options()
         options.systemHooks = false
+        options.readsFocus = readsFocus
         options.unreachableAfter = .milliseconds(50)
         options.pairingPollInterval = .milliseconds(20)
         options.outboxInterval = .seconds(3600)

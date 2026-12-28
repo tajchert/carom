@@ -1,5 +1,6 @@
 import AppKit
 import CaromSync
+import ServiceManagement
 import SwiftUI
 
 /// First run: welcome → connect (setup or pairing code) → name → permissions → done (docs/CLIENTS.md).
@@ -269,7 +270,7 @@ private struct ConnectStep: View {
                 Text("Drop a QR code image here")
                     .font(.callout.weight(.medium))
                 HStack(spacing: 8) {
-                    Button("Open Image…") { handle(CodeInput.openImage()) }
+                    Button("Open Image…") { Task { handle(await CodeInput.openImage()) } }
                     PasteButton(supportedContentTypes: [.plainText, .image, .fileURL]) { providers in
                         Task { handle(await CodeInput.read(providers)) }
                     }
@@ -312,23 +313,29 @@ private struct ConnectStep: View {
         error = nil
         Task {
             defer { working = false }
-            do {
-                step = try await model.connect(uri: value).step
+            switch await model.connectStep(uri: value) {
+            case .success(let next):
+                step = next
                 uri = ""
-            } catch let e as AppError {
-                error = e.message
-            } catch {
-                self.error = UserMessages.describe(error)
+            case .failure(let failure):
+                error = failure.message
             }
         }
     }
 }
 
-private extension AppModel.ConnectResult {
-    var step: OnboardingView.Step {
-        switch self {
-        case .setUp: .name
-        case .waiting(let fingerprint): .waitingForApproval(fingerprint: fingerprint)
+private extension AppModel {
+    /// `connect(uri:)` as the next onboarding step, or the message to show.
+    func connectStep(uri: String) async -> Result<OnboardingView.Step, AppError> {
+        do {
+            switch try await connect(uri: uri) {
+            case .setUp: return .success(.name)
+            case .waiting(let fingerprint): return .success(.waitingForApproval(fingerprint: fingerprint))
+            }
+        } catch let e as AppError {
+            return .failure(e)
+        } catch {
+            return .failure(AppError(UserMessages.describe(error)))
         }
     }
 }
@@ -371,12 +378,9 @@ private struct ConfirmStep: View {
         error = nil
         Task {
             defer { working = false }
-            do {
-                step = try await model.connect(uri: link.uri).step
-            } catch let e as AppError {
-                error = e.message
-            } catch {
-                self.error = UserMessages.describe(error)
+            switch await model.connectStep(uri: link.uri) {
+            case .success(let next): step = next
+            case .failure(let failure): error = failure.message
             }
         }
     }
@@ -640,6 +644,21 @@ private struct DoneStep: View {
     let addPhone: () -> Void
     @Environment(AppModel.self) private var model
 
+    private var loginItem: some View {
+        VStack(spacing: 6) {
+            Toggle("Open Carom at login", isOn: Binding(
+                get: { model.launchAtLogin },
+                set: { model.setLaunchAtLogin($0) }))
+            if let message = model.loginItemMessage {
+                Footnote(message)
+                    .multilineTextAlignment(.center)
+                Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+                    .controlSize(.small)
+            }
+        }
+        .frame(maxWidth: 420)
+    }
+
     var body: some View {
         VStack(spacing: 22) {
             Spacer()
@@ -648,6 +667,7 @@ private struct DoneStep: View {
                        subtitle: model.phones.isEmpty
                            ? "Carom lives in the menu bar. Add your phone to start syncing."
                            : "Carom lives in the menu bar. Notifications and clipboard items now sync.")
+            loginItem
             Spacer()
             HStack {
                 Spacer()
@@ -664,6 +684,7 @@ private struct DoneStep: View {
             }
         }
         .task {
+            model.refreshLoginItem()
             if model.phase != .ready { await model.finishOnboarding() }
         }
     }

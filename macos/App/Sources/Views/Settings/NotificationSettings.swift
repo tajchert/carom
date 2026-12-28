@@ -5,6 +5,12 @@ struct NotificationSettings: View {
     @Environment(AppModel.self) private var model
     @State private var error: String?
 
+    private var focusNote: String {
+        model.readsFocus
+            ? "During a Focus only the quiet copy is posted."
+            : "Carom's banner also shows during a Focus."
+    }
+
     var body: some View {
         if model.phase != .ready {
             NotSetUpPlaceholder()
@@ -37,7 +43,7 @@ struct NotificationSettings: View {
                     }
                 } footer: {
                     Footnote(model.preferences.showAs == .rich
-                             ? "Carom shows its own banner with images and the app's buttons. A quiet copy goes to Notification Center. During a Focus only the quiet copy is posted."
+                             ? "Carom shows its own banner with images and the app's buttons. A quiet copy goes to Notification Center. " + focusNote
                              : "macOS banners only, without images or the app's buttons.")
                 }
 
@@ -88,7 +94,7 @@ struct NotificationSettings: View {
                 } header: {
                     Text("Apps")
                 } footer: {
-                    Footnote("Muted apps are hidden on this Mac only. Focus and Do Not Disturb apply as usual.")
+                    Footnote("Muted apps are hidden on this Mac only.")
                 }
 
                 Section {

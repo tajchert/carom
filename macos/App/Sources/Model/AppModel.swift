@@ -5,6 +5,7 @@ import CaromStore
 import CaromSync
 import Observation
 import os
+import Security
 import CaromDesktop
 
 enum AppPhase: Equatable, Sendable {
@@ -120,6 +121,9 @@ enum PairingState: Equatable, Sendable {
 @Observable
 final class AppModel {
     struct Options {
+        /// Whether this build may read the Focus status: that needs the Communication
+        /// Notifications entitlement, which the ad-hoc and Developer ID builds don't carry.
+        var readsFocus = AppModel.hasFocusEntitlement
         /// Sleep/wake and network observers (off in tests).
         var systemHooks = true
         var unreachableAfter: Duration = .seconds(45)
@@ -269,6 +273,12 @@ final class AppModel {
 
     /// Debug event trace: names and types only, never content.
     func trace(_ line: String) { options.trace?(line) }
+
+    nonisolated static var hasFocusEntitlement: Bool {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        let key = "com.apple.developer.usernotifications.communication" as CFString
+        return SecTaskCopyValueForEntitlement(task, key, nil) as? Bool == true
+    }
 
     static var defaultDeviceName: String { Host.current().localizedName ?? "Mac" }
 
@@ -482,10 +492,7 @@ final class AppModel {
         registerHotkey()
         updateWatcher()
         startOutboxTimer()
-        if preferences.showAs == .rich {
-            let focus = self.focus
-            Task { await focus.requestAuthorization() }
-        }
+        if preferences.showAs == .rich { requestFocusAccess() }
     }
 
     /// Stops everything that talks to the Hub or the system (on revoke and reset).
@@ -1115,10 +1122,15 @@ final class AppModel {
         preferences.notificationStyle = style
         savePreferences()
         notifications.setStyle(style)
-        if style == .rich {
-            let focus = self.focus
-            Task { await focus.requestAuthorization() }
-        }
+        if style == .rich { requestFocusAccess() }
+    }
+
+    var readsFocus: Bool { options.readsFocus }
+
+    private func requestFocusAccess() {
+        guard readsFocus else { return }
+        let focus = self.focus
+        Task { await focus.requestAuthorization() }
     }
 
     func setSendClipboard(to id: String, _ enabled: Bool) {

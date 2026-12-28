@@ -221,7 +221,7 @@ struct AppModelTests {
     }
 
     @Test func focusAccessIsRequestedWhenReady() async {
-        let h = Harness()
+        let h = Harness(readsFocus: true)
         await h.start()
         await settle()
         #expect(h.focus.authorizationRequests == 1)
@@ -819,6 +819,12 @@ struct AppModelTests {
         h.presenter.state = false
         await h.model.refreshNotificationAccess()
         #expect(h.model.banners.map(\.kind) == [.notificationsOff])
+    }
+
+    @Test func focusAccessIsNotRequestedWithoutTheEntitlement() async {
+        let h = Harness()
+        await h.start()
+        #expect(h.focus.authorizationRequests == 0)
     }
 
     @Test func quittingReleasesTheHotkey() async {
