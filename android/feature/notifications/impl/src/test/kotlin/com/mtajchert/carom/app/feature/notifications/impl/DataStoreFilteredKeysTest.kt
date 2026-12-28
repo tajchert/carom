@@ -1,10 +1,14 @@
 package com.mtajchert.carom.app.feature.notifications.impl
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -12,6 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 class DataStoreFilteredKeysTest {
     @get:Rule
@@ -39,6 +44,40 @@ class DataStoreFilteredKeysTest {
         assertEquals(setOf("a", "b|\nc"), process(file) { it.all() })
         process(file) { it.retain(setOf("a")) }
         assertEquals(setOf("a"), process(file) { it.all() })
+    }
+
+    @Test
+    fun `an unreadable store reads as empty and ignores writes`() = runBlocking {
+        val broken = object : DataStore<Preferences> {
+            override val data: Flow<Preferences> = flow { throw IOException("read") }
+
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+                throw IOException("write")
+        }
+        val logged = mutableListOf<String>()
+        val keys = DataStoreFilteredKeys(broken) { logged += it }
+
+        keys.add("a")
+        keys.remove("a")
+        keys.retain(emptySet())
+        keys.clear()
+
+        assertEquals(emptySet<String>(), keys.all())
+        assertEquals(5, logged.size)
+    }
+
+    @Test
+    fun `a corrupt file is replaced`() = runBlocking {
+        val file = File(tmp.root, "filtered.preferences_pb").apply { writeText("not a preferences file") }
+        val scope = CoroutineScope(Job() + Dispatchers.IO)
+        try {
+            val store = PreferenceDataStoreFactory.create(corruptionHandler = filteredKeysCorruption, scope = scope) { file }
+            val keys = DataStoreFilteredKeys(store) { throw AssertionError(it) }
+            keys.add("a")
+            assertEquals(setOf("a"), keys.all())
+        } finally {
+            scope.coroutineContext.job.cancelAndJoin()
+        }
     }
 
     @Test

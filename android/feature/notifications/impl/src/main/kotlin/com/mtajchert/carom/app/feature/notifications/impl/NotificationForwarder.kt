@@ -188,8 +188,9 @@ class NotificationForwarder(
             is Event.Resync -> resynced(event.requester, event.active)
             is Event.CatchUp -> caughtUp(event.active)
             is Event.Reconcile -> event.activeKeys()?.let { active ->
-                filtered.retain(active)
                 for (key in forwarded.all() - active) submit(key, Work.Remove)
+                // After the removals, so trouble in this bookkeeping cannot keep them from being sent.
+                filtered.retain(active)
             }
         }
     }
