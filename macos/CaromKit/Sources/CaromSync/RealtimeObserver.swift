@@ -44,7 +44,9 @@ final class RealtimeStateBroadcaster: Sendable {
         set(.offline)
     }
 
-    func report(_ event: LivenessConnector.Event) {
+    /// Returns true when this event moved the state to `.connected`.
+    @discardableResult
+    func report(_ event: LivenessConnector.Event) -> Bool {
         let next: RealtimeState? = inner.withLock { s in
             guard s.active else { return nil }
             switch event {
@@ -57,16 +59,21 @@ final class RealtimeStateBroadcaster: Sendable {
                 return id == s.latestConnection ? .connecting : nil
             }
         }
-        if let next { set(next) }
+        guard let next else { return false }
+        return set(next) && next == .connected
     }
 
-    private func set(_ state: RealtimeState) {
-        let observers: [AsyncStream<RealtimeState>.Continuation] = inner.withLock { s in
-            guard s.state != state else { return [] }
+    /// Returns whether the state changed.
+    @discardableResult
+    private func set(_ state: RealtimeState) -> Bool {
+        let observers: [AsyncStream<RealtimeState>.Continuation]? = inner.withLock { s in
+            guard s.state != state else { return nil }
             s.state = state
             return Array(s.observers.values)
         }
+        guard let observers else { return false }
         for o in observers { o.yield(state) }
+        return true
     }
 }
 

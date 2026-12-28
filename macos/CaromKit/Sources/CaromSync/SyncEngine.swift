@@ -715,9 +715,15 @@ public actor SyncEngine {
     /// Retries queued messages that are due. Call on reconnect, on a timer, and after wake.
     @discardableResult
     public func flushOutbox() async -> [SendOutcome] {
+        await flushOutbox(ignoringBackoff: false)
+    }
+
+    /// `ignoringBackoff`: the connection just came back, so the waits earned offline don't apply.
+    @discardableResult
+    private func flushOutbox(ignoringBackoff: Bool) async -> [SendOutcome] {
         let now = clock()
         prune(now: now)
-        let due = state.outbox.filter { $0.nextAttemptAt <= now }.sorted { $0.createdAt < $1.createdAt }
+        let due = state.outbox.filter { ignoringBackoff || $0.nextAttemptAt <= now }.sorted { $0.createdAt < $1.createdAt }
         var outcomes: [SendOutcome] = []
         for item in due where !delivering.contains(item.envelope.msgId) {
             let outcome = await deliver(msgId: item.envelope.msgId)
@@ -910,7 +916,11 @@ public actor SyncEngine {
         guard let token = secrets?.token, let hubURL = state.hubURL, let url = URL(string: hubURL) else { return nil }
         await stopRealtime()
         let realtime = self.realtime
-        let observed = LivenessConnector(inner: connector, report: { realtime.report($0) })
+        let observed = LivenessConnector(inner: connector, report: { [weak self] event in
+            // `HubSocket.Event.connected` comes before the handshake; this is when the Hub answered.
+            guard realtime.report(event) else { return }
+            Task { await self?.flushOutbox(ignoringBackoff: true) }
+        })
         let ws = HubSocket(url: HubClient(baseURL: url).webSocketURL, token: token, connector: observed,
                            configuration: configuration)
         socket = ws
@@ -939,7 +949,7 @@ public actor SyncEngine {
         switch event {
         case .connected:
             try? await refreshDirectory()
-            await flushOutbox()
+            await flushOutbox(ignoringBackoff: true)
         case .frame(.msg(let seq, let envelope)):
             await process([InboundMessage(seq: seq, envelope: envelope)])
             // Flush before the ack: the Hub deletes what we ack, and only the saved seen ids

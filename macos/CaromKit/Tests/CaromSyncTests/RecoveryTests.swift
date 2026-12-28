@@ -3,6 +3,7 @@ import CaromProtocol
 import CaromStore
 import Foundation
 import Testing
+import os
 
 @testable import CaromSync
 
@@ -38,5 +39,54 @@ struct RecoveryTests {
         #expect(await first == [.queued])
         #expect(await hub.postCount == before + 1)
         #expect(await mac.engine.outbox.first?.attempts == 2)
+    }
+
+    @Test("a reconnect sends queued messages without waiting out their backoff")
+    func reconnectIgnoresBackoff() async throws {
+        let (hub, mac, _) = try await pairedDevices(retryBaseMs: 60_000)
+        await hub.injectPostFailures([offline])
+        #expect(try await mac.engine.send(ClipboardSet(text: "queued")) == .queued)
+        #expect(await mac.engine.flushOutbox().isEmpty)  // not due
+        await mac.engine.handle(.connected)
+        #expect(await mac.engine.outbox.isEmpty)
+    }
+
+    @Test("queued messages go out once the socket is really up")
+    func flushesWhenHubAnswers() async throws {
+        let (hub, mac, _) = try await pairedDevices(retryBaseMs: 60_000)
+        // The first post and the flush on `.connected` (before the handshake) both fail.
+        await hub.injectPostFailures([offline, offline])
+        #expect(try await mac.engine.send(ClipboardSet(text: "queued")) == .queued)
+        let connector = GatedPingConnector()
+        _ = await mac.engine.startRealtime(connector: connector)
+        #expect(await waitUntil { await mac.engine.outbox.first?.attempts == 2 })
+        connector.open()
+        #expect(await waitUntil { await mac.engine.outbox.isEmpty })
+        await mac.engine.stopRealtime()
+    }
+}
+
+/// A connection whose first pong arrives only after `open()`.
+private final class GatedPingConnector: WebSocketConnector {
+    private let opened = OSAllocatedUnfairLock(initialState: false)
+    func open() { opened.withLock { $0 = true } }
+    func connect(url: URL, token: String) -> any WebSocketConnection {
+        Connection(inner: PingConnection(), isOpen: { self.opened.withLock { $0 } })
+    }
+
+    private final class Connection: WebSocketConnection {
+        let inner: PingConnection
+        let isOpen: @Sendable () -> Bool
+        init(inner: PingConnection, isOpen: @escaping @Sendable () -> Bool) {
+            self.inner = inner
+            self.isOpen = isOpen
+        }
+        func receive() async throws -> WebSocketMessage { try await inner.receive() }
+        func send(_ text: String) async throws {}
+        func sendPing() async throws {
+            while !isOpen() { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        func close(grace: Duration) { inner.close(grace: grace) }
+        var closeCode: Int? { nil }
     }
 }
