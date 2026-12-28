@@ -76,13 +76,17 @@ public final class ClockSkewTracker: @unchecked Sendable {
 
     // MARK: RFC 1123 (IMF-fixdate) parsing
 
-    /// `Sun, 11 Oct 2026 22:34:07 GMT` to Unix epoch milliseconds; nil when malformed.
-    public static func parseHTTPDate(_ s: String) -> Int? {
+    private static let httpDate: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = TimeZone(identifier: "GMT")
         f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-        guard let date = f.date(from: s.trimmingCharacters(in: .whitespaces)) else { return nil }
+        return f
+    }()
+
+    /// `Sun, 11 Oct 2026 22:34:07 GMT` to Unix epoch milliseconds; nil when malformed.
+    public static func parseHTTPDate(_ s: String) -> Int? {
+        guard let date = httpDate.date(from: s.trimmingCharacters(in: .whitespaces)) else { return nil }
         return Int((date.timeIntervalSince1970 * 1000).rounded())
     }
 }
