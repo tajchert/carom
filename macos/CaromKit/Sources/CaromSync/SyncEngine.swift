@@ -43,6 +43,9 @@ public actor SyncEngine {
     private var persistGeneration = 0
     /// Queued messages being posted right now, so overlapping flushes don't post them twice.
     private var delivering: Set<String> = []
+    private var flushing = false
+    /// The connection came back during a flush, so it owes another pass without the waits.
+    private var flushAgain = false
     /// Revokes and rekey retries in progress; a retry waits until there are none.
     private var rekeysRunning = 0
     /// Counts revokes, so a rekey retry can tell that one started during its refresh.
@@ -740,19 +743,36 @@ public actor SyncEngine {
     }
 
     /// `ignoringBackoff`: the connection just came back, so the waits earned offline don't apply.
+    /// Passes never overlap, so messages go out in order.
     @discardableResult
     private func flushOutbox(ignoringBackoff: Bool) async -> [SendOutcome] {
+        guard !flushing else {
+            flushAgain = flushAgain || ignoringBackoff
+            return []
+        }
+        flushing = true
+        var outcomes = await postQueued(ignoringBackoff: ignoringBackoff)
+        while flushAgain {
+            flushAgain = false
+            outcomes += await postQueued(ignoringBackoff: true)
+        }
+        flushing = false
+        await retryPendingRekey()
+        await republishIfStale()
+        return outcomes
+    }
+
+    private func postQueued(ignoringBackoff: Bool) async -> [SendOutcome] {
         let now = clock()
         prune(now: now)
         let due = state.outbox.filter { ignoringBackoff || $0.nextAttemptAt <= now }.sorted { $0.createdAt < $1.createdAt }
         var outcomes: [SendOutcome] = []
-        for item in due where !delivering.contains(item.envelope.msgId) {
+        for item in due {
+            if delivering.contains(item.envelope.msgId) { break }  // being sent: don't overtake it
             let outcome = await deliver(msgId: item.envelope.msgId)
             outcomes.append(outcome)
             if outcome == .queued { break }  // still offline: keep the order, try later
         }
-        await retryPendingRekey()
-        await republishIfStale()
         return outcomes
     }
 

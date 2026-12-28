@@ -65,6 +65,50 @@ struct RecoveryTests {
         await mac.engine.stopRealtime()
     }
 
+    private func queueTwo(_ hub: FakeHub, _ mac: TestDevice) async throws -> [String] {
+        await hub.injectPostFailures([offline, offline])
+        #expect(try await mac.engine.send(ClipboardSet(text: "first")) == .queued)
+        #expect(try await mac.engine.send(ClipboardSet(text: "second")) == .queued)
+        return await mac.engine.outbox.map(\.envelope.msgId)
+    }
+
+    private func arrived(_ hub: FakeHub, at device: TestDevice) async -> [String] {
+        await hub.framesFor(await device.id).compactMap {
+            guard case .msg(_, let envelope) = $0 else { return nil }
+            return envelope["msg_id"]?.stringValue
+        }
+    }
+
+    @Test("an overlapping flush does not post a later message first")
+    func overlappingFlushKeepsOrder() async throws {
+        let (hub, mac, phone) = try await pairedDevices(retryBaseMs: 0)
+        let queued = try await queueTwo(hub, mac)
+        await hub.holdPosts()
+        async let first = mac.engine.flushOutbox()
+        #expect(await waitUntil { await hub.heldPostCount == 1 })
+        async let second: Void = mac.engine.handle(.connected)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await hub.heldPostCount == 1)
+        await hub.releasePosts()
+        _ = await (first, second)
+        #expect(await arrived(hub, at: phone) == queued)
+    }
+
+    @Test("a reconnect during a flush that then fails still sends everything")
+    func reconnectDuringFlush() async throws {
+        let (hub, mac, phone) = try await pairedDevices(retryBaseMs: 60_000)
+        let queued = try await queueTwo(hub, mac)
+        await hub.holdPosts()
+        async let first: Void = mac.engine.handle(.connected)
+        #expect(await waitUntil { await hub.heldPostCount == 1 })
+        async let second: Void = mac.engine.handle(.connected)
+        try await Task.sleep(for: .milliseconds(50))
+        await hub.injectPostFailures([offline])
+        await hub.releasePosts()
+        _ = await (first, second)
+        #expect(await arrived(hub, at: phone) == queued)
+    }
+
     // MARK: Own record
 
     @Test("a rename or receive rule whose publish failed is published later, once")
