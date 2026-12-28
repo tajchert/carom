@@ -78,6 +78,7 @@ fun CaromNavHost(
             devicesEntries(onBack = back)
             settingsEntries(
                 onBack = back,
+                onSetUp = { backStack.add(OnboardingRoute) },
                 onOpenNotificationApps = { backStack.add(NotificationAppsRoute) },
                 onOpenClipboardSettings = { backStack.add(ClipboardSettingsRoute) },
             )

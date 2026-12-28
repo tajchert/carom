@@ -13,12 +13,14 @@ import com.mtajchert.carom.app.feature.settings.impl.SettingsScreen
  */
 fun EntryProviderScope<NavKey>.settingsEntries(
     onBack: () -> Unit,
+    onSetUp: () -> Unit,
     onOpenNotificationApps: (() -> Unit)? = null,
     onOpenClipboardSettings: (() -> Unit)? = null,
 ) {
     entry<SettingsRoute> {
         SettingsScreen(
             onBack = onBack,
+            onSetUp = dropUnlessResumed(block = onSetUp),
             onOpenNotificationApps = onOpenNotificationApps?.let { dropUnlessResumed(block = it) },
             onOpenClipboardSettings = onOpenClipboardSettings?.let { dropUnlessResumed(block = it) },
         )

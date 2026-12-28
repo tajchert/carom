@@ -14,6 +14,9 @@
     <string name="feature_settings_name_empty">Enter a name.</string>
     <string name="feature_settings_name_too_long">Use a shorter name.</string>
 
+    <string name="feature_settings_not_paired">This phone is not connected to a Hub.</string>
+    <string name="feature_settings_set_up">Set up Carom</string>
+
     <string name="feature_settings_section_forwarding">Forwarding</string>
     <string name="feature_settings_apps">Apps</string>
     <string name="feature_settings_apps_summary">Choose which apps forward notifications.</string>

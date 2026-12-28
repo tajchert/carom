@@ -35,6 +35,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.mtajchert.carom.app.core.designsystem.component.CaromButton
 import com.mtajchert.carom.app.core.designsystem.component.CaromGroup
 import com.mtajchert.carom.app.core.designsystem.component.CaromIconTile
 import com.mtajchert.carom.app.core.designsystem.component.CaromSectionLabel
@@ -73,6 +74,7 @@ import com.mtajchert.carom.app.core.ui.CaromSimpleScreen
  */
 class SettingsActions(
     val onBack: () -> Unit = {},
+    val onSetUp: () -> Unit = {},
     val onOpenNotificationApps: (() -> Unit)? = null,
     val onOpenClipboardSettings: (() -> Unit)? = null,
     val onOpenCodeForwarding: () -> Unit = {},
@@ -89,6 +91,7 @@ class SettingsActions(
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    onSetUp: () -> Unit,
     onOpenNotificationApps: (() -> Unit)? = null,
     onOpenClipboardSettings: (() -> Unit)? = null,
     viewModel: SettingsViewModel = hiltViewModel(),
@@ -104,6 +107,7 @@ fun SettingsScreen(
         state = state,
         actions = SettingsActions(
             onBack = onBack,
+            onSetUp = onSetUp,
             onOpenNotificationApps = onOpenNotificationApps,
             onOpenClipboardSettings = onOpenClipboardSettings,
             onOpenCodeForwarding = { context.startActivity(viewModel.codeForwardingIntent(context)) },
@@ -134,7 +138,16 @@ fun SettingsContent(state: SettingsUiState, actions: SettingsActions, modifier: 
             modifier = Modifier.weight(1f),
         ) {
             if (state.loading) return@CaromSimpleScreen
-            Section(stringResource(R.string.feature_settings_section_device)) {
+            if (!state.paired) {
+            Text(stringResource(R.string.feature_settings_not_paired), style = MaterialTheme.typography.bodyLarge)
+            CaromButton(
+                onClick = actions.onSetUp,
+                text = stringResource(R.string.feature_settings_set_up),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        Section(stringResource(R.string.feature_settings_section_device)) {
                 NavigationRow(
                     icon = Icons.Outlined.Smartphone,
                     title = stringResource(R.string.feature_settings_device_name),
@@ -143,64 +156,68 @@ fun SettingsContent(state: SettingsUiState, actions: SettingsActions, modifier: 
                 )
             }
 
+            if (state.paired) {
             Section(stringResource(R.string.feature_settings_section_forwarding)) {
-                actions.onOpenNotificationApps?.let {
-                    NavigationRow(stringResource(R.string.feature_settings_apps), stringResource(R.string.feature_settings_apps_summary), it, icon = Icons.Outlined.Apps)
-                }
-                actions.onOpenClipboardSettings?.let {
-                    NavigationRow(stringResource(R.string.feature_settings_clipboard), stringResource(R.string.feature_settings_clipboard_summary), it, icon = Icons.Outlined.ContentPasteGo)
-                }
-                if (state.codeForwarding != CodeForwardingState.UNSUPPORTED) {
-                    NavigationRow(
-                        stringResource(R.string.feature_settings_codes),
-                        stringResource(
-                            if (state.codeForwarding == CodeForwardingState.ENABLED) R.string.feature_settings_codes_on else R.string.feature_settings_codes_off,
-                        ),
-                        actions.onOpenCodeForwarding,
-                        icon = Icons.Outlined.Password,
-                    )
-                }
-                ToggleRow(stringResource(R.string.feature_settings_pause), stringResource(R.string.feature_settings_pause_summary), state.forwardingPaused, actions.onPauseChanged, icon = Icons.Outlined.PauseCircle)
-                ToggleRow(
-                    stringResource(R.string.feature_settings_only_locked),
-                    stringResource(R.string.feature_settings_only_locked_summary),
-                    state.forwardOnlyWhenLocked,
-                    actions.onOnlyWhenLockedChanged,
-                    icon = Icons.Outlined.ScreenLockPortrait,
-                )
-            }
-
-            Section(stringResource(R.string.feature_settings_section_actions)) {
-                // One group, so TalkBack announces the three modes as a single radio group.
-                Column(Modifier.selectableGroup()) {
-                    ActionsMode(
-                        mode = ActionsFromMac.OFF,
-                        title = R.string.feature_settings_actions_off,
-                        summary = R.string.feature_settings_actions_off_summary,
-                        selected = state.actionsFromMac,
-                        onSelect = actions.onActionsFromMacChanged,
-                    )
-                    ActionsMode(
-                        mode = ActionsFromMac.AFTER_NOTIFICATION,
-                        title = R.string.feature_settings_actions_after,
-                        summary = R.string.feature_settings_actions_after_summary,
-                        selected = state.actionsFromMac,
-                        onSelect = actions.onActionsFromMacChanged,
-                    )
-                    if (state.actionsFromMac == ActionsFromMac.AFTER_NOTIFICATION) {
-                        WindowChoices(selected = state.actionWindowMinutes, onSelect = actions.onActionWindowChanged)
+                    actions.onOpenNotificationApps?.let {
+                        NavigationRow(stringResource(R.string.feature_settings_apps), stringResource(R.string.feature_settings_apps_summary), it, icon = Icons.Outlined.Apps)
                     }
-                    ActionsMode(
-                        mode = ActionsFromMac.ALWAYS,
-                        title = R.string.feature_settings_actions_always,
-                        summary = R.string.feature_settings_actions_always_summary,
-                        selected = state.actionsFromMac,
-                        onSelect = actions.onActionsFromMacChanged,
+                    actions.onOpenClipboardSettings?.let {
+                        NavigationRow(stringResource(R.string.feature_settings_clipboard), stringResource(R.string.feature_settings_clipboard_summary), it, icon = Icons.Outlined.ContentPasteGo)
+                    }
+                    if (state.codeForwarding != CodeForwardingState.UNSUPPORTED) {
+                        NavigationRow(
+                            stringResource(R.string.feature_settings_codes),
+                            stringResource(
+                                if (state.codeForwarding == CodeForwardingState.ENABLED) R.string.feature_settings_codes_on else R.string.feature_settings_codes_off,
+                            ),
+                            actions.onOpenCodeForwarding,
+                            icon = Icons.Outlined.Password,
+                        )
+                    }
+                    ToggleRow(stringResource(R.string.feature_settings_pause), stringResource(R.string.feature_settings_pause_summary), state.forwardingPaused, actions.onPauseChanged, icon = Icons.Outlined.PauseCircle)
+                    ToggleRow(
+                        stringResource(R.string.feature_settings_only_locked),
+                        stringResource(R.string.feature_settings_only_locked_summary),
+                        state.forwardOnlyWhenLocked,
+                        actions.onOnlyWhenLockedChanged,
+                        icon = Icons.Outlined.ScreenLockPortrait,
                     )
                 }
-            }
 
-            Section(stringResource(R.string.feature_settings_section_about)) {
+                Section(stringResource(R.string.feature_settings_section_actions)) {
+                    // One group, so TalkBack announces the three modes as a single radio group.
+                    Column(Modifier.selectableGroup()) {
+                        ActionsMode(
+                            mode = ActionsFromMac.OFF,
+                            title = R.string.feature_settings_actions_off,
+                            summary = R.string.feature_settings_actions_off_summary,
+                            selected = state.actionsFromMac,
+                            onSelect = actions.onActionsFromMacChanged,
+                        )
+                        ActionsMode(
+                            mode = ActionsFromMac.AFTER_NOTIFICATION,
+                            title = R.string.feature_settings_actions_after,
+                            summary = R.string.feature_settings_actions_after_summary,
+                            selected = state.actionsFromMac,
+                            onSelect = actions.onActionsFromMacChanged,
+                        )
+                        if (state.actionsFromMac == ActionsFromMac.AFTER_NOTIFICATION) {
+                            WindowChoices(selected = state.actionWindowMinutes, onSelect = actions.onActionWindowChanged)
+                        }
+                        ActionsMode(
+                            mode = ActionsFromMac.ALWAYS,
+                            title = R.string.feature_settings_actions_always,
+                            summary = R.string.feature_settings_actions_always_summary,
+                            selected = state.actionsFromMac,
+                            onSelect = actions.onActionsFromMacChanged,
+                        )
+                    }
+                }
+
+        
+        }
+
+        Section(stringResource(R.string.feature_settings_section_about)) {
                 state.hubUrl?.let { InfoRow(stringResource(R.string.feature_settings_hub), it) }
                 state.deviceId?.let { InfoRow(stringResource(R.string.feature_settings_device_id), it, monospace = true) }
                 InfoRow(stringResource(R.string.feature_settings_version), state.appVersion)
