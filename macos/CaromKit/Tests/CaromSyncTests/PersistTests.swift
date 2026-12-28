@@ -27,7 +27,8 @@ final class CountingStateStore: StateStore {
 
 @Suite("Debounced state writes")
 struct PersistTests {
-    private func device(_ name: String, kind: DeviceKind = .desktop, hub: FakeHub, delay: Duration)
+    private func device(_ name: String, kind: DeviceKind = .desktop, hub: FakeHub, delay: Duration,
+                        ackDelay: Duration = .milliseconds(50))
         async -> (TestDevice, CountingStateStore)
     {
         var config = SyncConfiguration(deviceName: name)
@@ -38,6 +39,7 @@ struct PersistTests {
         }
         config.welcomePollInterval = .milliseconds(10)
         config.persistDelay = delay
+        config.ackDelay = ackDelay
         let secrets = InMemorySecretStore()
         let store = CountingStateStore()
         let engine = SyncEngine(configuration: config, secrets: secrets, state: store, hub: hub.factory)
@@ -80,8 +82,7 @@ struct PersistTests {
         let (mac, store) = await device("Mac", hub: hub, delay: .milliseconds(20))
         try await mac.engine.setup(hubURL: hubURL, setupToken: hub.setupToken)
         await mac.engine.setSetting("k", .bool(true))
-        for _ in 0..<200 where store.load()?.settings["k"] == nil { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(store.load()?.settings["k"] == .bool(true))
+        #expect(await waitUntil { store.load()?.settings["k"] == .bool(true) })
     }
 
     @Test("a send writes once before the post; the queued message is durable")
@@ -134,7 +135,8 @@ struct PersistTests {
     @Test("a burst of socket messages shares state writes and acks, saved before each ack")
     func batchesSocketMessages() async throws {
         let hub = FakeHub()
-        let (mac, store) = await device("Mac", hub: hub, delay: .seconds(3600))
+        // Long enough that a stalled runner does not split the burst into many batches.
+        let (mac, store) = await device("Mac", hub: hub, delay: .seconds(3600), ackDelay: .milliseconds(500))
         let (phone, _) = await device("Pixel", kind: .phone, hub: hub, delay: .seconds(3600))
         try await mac.engine.setup(hubURL: hubURL, setupToken: hub.setupToken)
         try await pair(phone, via: mac)

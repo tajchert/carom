@@ -6,7 +6,7 @@ import Testing
 
 @MainActor
 @Suite struct NotificationCoordinatorTests {
-    let timers = CoordinatorTimers()
+    let timers = VirtualTimers()
 
     @Test func bindsThePanel() {
         let (_, _, panel, _) = makeCoordinator(timers: timers)

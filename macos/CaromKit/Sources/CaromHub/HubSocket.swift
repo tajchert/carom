@@ -67,6 +67,9 @@ public actor HubSocket {
     private let connector: any WebSocketConnector
     private let config: Configuration
     private let jitter: @Sendable () -> Double
+    private let now: @Sendable () -> ContinuousClock.Instant
+    /// Waits for a moment on the `now` clock. Returns early when the task is cancelled.
+    private let sleep: @Sendable (ContinuousClock.Instant) async -> Void
 
     private var running = false
     private var asleep = false
@@ -74,19 +77,29 @@ public actor HubSocket {
     private var connection: (any WebSocketConnection)?
     private var generation = 0
     private var attempt = 0
-    private var lastActivity = ContinuousClock.now
+    private(set) var lastActivity: ContinuousClock.Instant
     private var tasks: [Task<Void, Never>] = []
     private var reconnectTask: Task<Void, Never>?
 
-    /// - Parameter jitter: returns a value in 0...1; injectable for tests.
+    /// - Parameters:
+    ///   - jitter: returns a value in 0...1; injectable for tests.
+    ///   - now: the clock behind the pings, the watchdog and the backoff; injectable for tests.
+    ///   - sleep: waits for a moment on that clock; injectable for tests.
     public init(url: URL, token: String, connector: any WebSocketConnector = URLSessionWebSocketConnector(),
                 configuration: Configuration = Configuration(),
-                jitter: @escaping @Sendable () -> Double = { Double.random(in: 0...1) }) {
+                jitter: @escaping @Sendable () -> Double = { Double.random(in: 0...1) },
+                now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+                sleep: @escaping @Sendable (ContinuousClock.Instant) async -> Void = {
+                    try? await Task.sleep(until: $0, clock: .continuous)
+                }) {
         self.url = url
         self.token = token
         self.connector = connector
         config = configuration
         self.jitter = jitter
+        self.now = now
+        self.sleep = sleep
+        lastActivity = now()
         (events, continuation) = AsyncStream.makeStream(of: Event.self)
     }
 
@@ -163,7 +176,7 @@ public actor HubSocket {
         let gen = generation
         let conn = connector.connect(url: url, token: token)
         connection = conn
-        lastActivity = .now
+        lastActivity = now()
         continuation.yield(.connected)
 
         tasks.append(Task { [weak self] in await self?.receiveLoop(conn, gen) })
@@ -181,7 +194,7 @@ public actor HubSocket {
                 return
             }
             guard gen == generation else { return }
-            lastActivity = .now
+            lastActivity = now()
             attempt = 0
             let frame: ServerFrame
             switch message {
@@ -198,7 +211,7 @@ public actor HubSocket {
 
     private func pingLoop(_ conn: any WebSocketConnection, _ gen: Int) async {
         while !Task.isCancelled {
-            try? await Task.sleep(for: config.pingInterval)
+            await sleep(now() + config.pingInterval)
             guard !Task.isCancelled, gen == generation else { return }
             // The pong may never come on a dead connection, so do not block the loop on it;
             // the watchdog handles silence.
@@ -213,16 +226,16 @@ public actor HubSocket {
 
     private func pongReceived(_ gen: Int) {
         guard gen == generation else { return }
-        lastActivity = .now
+        lastActivity = now()
         attempt = 0
     }
 
     private func watchdogLoop(_ gen: Int) async {
         while !Task.isCancelled {
             // Sleep to the current deadline; traffic in the meantime moves it on.
-            try? await Task.sleep(until: lastActivity + config.watchdogTimeout, clock: .continuous)
+            await sleep(lastActivity + config.watchdogTimeout)
             guard !Task.isCancelled, gen == generation else { return }
-            if ContinuousClock.now - lastActivity >= config.watchdogTimeout {
+            if now() - lastActivity >= config.watchdogTimeout {
                 connectionEnded(gen, closeCode: nil)
                 return
             }
@@ -269,10 +282,10 @@ public actor HubSocket {
     private func scheduleReconnect() {
         guard allowed else { return }
         reconnectTask?.cancel()
-        let delay = backoffDelay(attempt: attempt)
+        let retryAt = now() + backoffDelay(attempt: attempt)
         attempt += 1
-        reconnectTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
+        reconnectTask = Task { [weak self, sleep] in
+            await sleep(retryAt)
             guard !Task.isCancelled else { return }
             await self?.connectIfAllowed()
         }

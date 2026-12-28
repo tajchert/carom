@@ -14,7 +14,7 @@ struct CardLimitTests {
         var options = NotificationCoordinator.Options()
         options.maxCards = maxCards
         return NotificationCoordinator(native: native, panel: FakePanel(), focus: FakeFocus(), options: options,
-                                       now: { clock.now }, sleep: CoordinatorTimers().sleep)
+                                       now: { clock.now }, sleep: VirtualTimers().sleep)
     }
 
     @Test("the oldest cards go once there are more than maxCards")

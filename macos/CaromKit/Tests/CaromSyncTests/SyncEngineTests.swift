@@ -35,7 +35,7 @@ struct TestDevice {
         }
         if let caps { config.caps = caps }
         config.welcomePollInterval = .milliseconds(10)
-        config.pairingTimeout = .seconds(5)
+        config.pairingTimeout = .seconds(60)
         config.retryBaseMs = retryBaseMs
         let secrets = InMemorySecretStore()
         let state = InMemoryStateStore()

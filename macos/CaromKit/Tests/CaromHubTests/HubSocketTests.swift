@@ -85,8 +85,52 @@ actor EventLog {
     func add(_ e: HubSocket.Event) { events.append(e) }
 }
 
-/// Polls `condition` until it holds or `timeout` passes.
-func eventually(_ timeout: Duration = .seconds(2), _ condition: @Sendable () async -> Bool) async -> Bool {
+/// Virtual time for a `HubSocket`: its pings, watchdog and backoff move only when a test calls
+/// `advance(by:)`, so a slow machine cannot trip them.
+final class ManualClock: @unchecked Sendable {
+    typealias Instant = ContinuousClock.Instant
+
+    private let lock = NSLock()
+    private var _now = ContinuousClock.now
+    private var nextId = 0
+    private var waiting: [Int: (until: Instant, resume: CheckedContinuation<Void, Never>)] = [:]
+
+    var now: Instant { lock.withLock { _now } }
+    /// How many tasks sleep. None of them is due: `advance` removes those at once.
+    var sleepers: Int { lock.withLock { waiting.count } }
+
+    func sleep(until: Instant) async {
+        let id = lock.withLock {
+            nextId += 1
+            return nextId
+        }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let registered = lock.withLock {
+                    guard !Task.isCancelled, until > _now else { return false }
+                    waiting[id] = (until, continuation)
+                    return true
+                }
+                if !registered { continuation.resume() }
+            }
+        } onCancel: {
+            lock.withLock { waiting.removeValue(forKey: id) }?.resume.resume()
+        }
+    }
+
+    func advance(by duration: Duration) {
+        let due = lock.withLock {
+            _now += duration
+            let ids = waiting.filter { $0.value.until <= _now }.keys
+            return ids.compactMap { waiting.removeValue(forKey: $0)?.resume }
+        }
+        for continuation in due { continuation.resume() }
+    }
+}
+
+/// Polls `condition` until it holds or `timeout` passes. The timeout is generous because a loaded
+/// CI runner can stall for seconds; it costs time only when a test fails.
+func eventually(_ timeout: Duration = .seconds(30), _ condition: @Sendable () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
         if await condition() { return true }
@@ -95,31 +139,30 @@ func eventually(_ timeout: Duration = .seconds(2), _ condition: @Sendable () asy
     return await condition()
 }
 
-func fastConfig() -> HubSocket.Configuration {
-    var c = HubSocket.Configuration()
-    c.pingInterval = .milliseconds(20)
-    c.watchdogTimeout = .milliseconds(150)
-    c.backoffBase = .milliseconds(10)
-    c.backoffMax = .milliseconds(80)
-    c.closeGrace = .milliseconds(10)
-    return c
-}
-
-func makeSocket(_ connector: FakeConnector, config: HubSocket.Configuration = fastConfig()) -> (HubSocket, EventLog) {
+func makeSocket(_ connector: FakeConnector) -> (HubSocket, EventLog, ManualClock) {
+    let clock = ManualClock()
     let socket = HubSocket(url: URL(string: "wss://hub.test/v1/ws")!, token: "ct1.t", connector: connector,
-                           configuration: config, jitter: { 1 })
+                           jitter: { 1 }, now: { clock.now }, sleep: { await clock.sleep(until: $0) })
     let log = EventLog()
     Task {
         for await e in socket.events { await log.add(e) }
     }
-    return (socket, log)
+    return (socket, log, clock)
+}
+
+/// Gives a reconnect that must not happen ten minutes of virtual time to show up.
+func letTimePass(_ clock: ManualClock) async throws {
+    for _ in 0..<10 {
+        clock.advance(by: .seconds(60))
+        try await Task.sleep(for: .milliseconds(5))
+    }
 }
 
 @Suite("HubSocket connection policy")
 struct HubSocketTests {
     @Test func framesAreParsedAndDelivered() async throws {
         let connector = FakeConnector()
-        let (socket, log) = makeSocket(connector)
+        let (socket, log, _) = makeSocket(connector)
         await socket.start()
         #expect(connector.lastToken == "ct1.t")
         let conn = try #require(connector.connections.first)
@@ -143,70 +186,112 @@ struct HubSocketTests {
         #expect(conn.closed)
     }
 
-    @Test func protocolPingsAreSent() async throws {
+    @Test func answeredPingsKeepTheConnectionAlive() async throws {
         let connector = FakeConnector()
-        let (socket, _) = makeSocket(connector)
+        let (socket, _, clock) = makeSocket(connector)
         await socket.start()
         let conn = try #require(connector.connections.first)
-        #expect(await eventually { conn.pings >= 3 })
-        // Answered pings keep the connection alive past the watchdog timeout.
-        try await Task.sleep(for: .milliseconds(250))
+        // Well past the 75 s watchdog timeout.
+        for ping in 1...6 {
+            // The ping loop and the watchdog both wait for a later moment.
+            try #require(await eventually { clock.sleepers == 2 })
+            #expect(conn.pings == ping - 1)
+            clock.advance(by: .seconds(30))
+            try #require(await eventually { await socket.lastActivity == clock.now })
+            #expect(conn.pings == ping)
+        }
+        try #require(await eventually { clock.sleepers == 2 })
         #expect(connector.connections.count == 1)
         #expect(!conn.closed)
         await socket.stop()
     }
 
+    @Test func framesMoveTheWatchdogDeadline() async throws {
+        let connector = FakeConnector(answersPings: false)
+        let (socket, _, clock) = makeSocket(connector)
+        await socket.start()
+        let conn = try #require(connector.connections.first)
+        try #require(await eventually { clock.sleepers == 2 })
+        clock.advance(by: .seconds(74))
+        conn.deliver("pong")
+        try #require(await eventually { await socket.lastActivity == clock.now })
+        for seconds in [1, 73] {  // the old deadline, then just before the new one
+            try #require(await eventually { clock.sleepers == 2 })
+            clock.advance(by: .seconds(seconds))
+        }
+        try #require(await eventually { clock.sleepers == 2 })
+        #expect(!conn.closed)
+        clock.advance(by: .seconds(1))
+        #expect(await eventually { conn.closed })
+        await socket.stop()
+    }
+
     @Test func watchdogDropsASilentConnectionAndReconnects() async throws {
         let connector = FakeConnector(answersPings: false)
-        let (socket, log) = makeSocket(connector)
+        let (socket, log, clock) = makeSocket(connector)
         await socket.start()
-        #expect(await eventually { connector.connections.count >= 2 })
+        try #require(await eventually { clock.sleepers == 2 })
+        clock.advance(by: .seconds(74))
+        try #require(await eventually { clock.sleepers == 2 })
+        #expect(!connector.connections[0].closed)
+        clock.advance(by: .seconds(1))
+        try #require(await eventually { await log.events == [.connected, .disconnected] })
         #expect(connector.connections[0].closed)
-        #expect(await eventually { await log.events.count >= 3 })
-        #expect(await log.events.prefix(3) == [.connected, .disconnected, .connected])
+        try #require(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(1))
+        #expect(await eventually { await log.events == [.connected, .disconnected, .connected] })
+        #expect(connector.connections.count == 2)
         await socket.stop()
     }
 
     @Test func serverCloseReconnectsWithBackoff() async throws {
         let connector = FakeConnector()
-        let (socket, log) = makeSocket(connector)
+        let (socket, log, clock) = makeSocket(connector)
         await socket.start()
         connector.connections[0].serverClose(code: 1006)
-        #expect(await eventually { connector.connections.count == 2 })
+        try #require(await eventually { await log.events.filter { $0 == .disconnected }.count == 1 })
+        try #require(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(1))
+        try #require(await eventually { connector.connections.count == 2 })
         connector.connections[1].serverClose(code: nil)
+        try #require(await eventually { await log.events.filter { $0 == .disconnected }.count == 2 })
+        try #require(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(1))
+        #expect(clock.sleepers == 1, "the second wait is 2 s")
+        #expect(connector.connections.count == 2)
+        clock.advance(by: .seconds(1))
         #expect(await eventually { connector.connections.count == 3 })
-        #expect(await eventually { await log.events.filter { $0 == .disconnected }.count == 2 })
         await socket.stop()
     }
 
     @Test func revokedCloseCodeStopsForGood() async throws {
         let connector = FakeConnector()
-        let (socket, log) = makeSocket(connector)
+        let (socket, log, clock) = makeSocket(connector)
         await socket.start()
         connector.connections[0].serverClose(code: 4001)
         #expect(await eventually { await log.events.last == .revoked })
-        try await Task.sleep(for: .milliseconds(100))
+        try await letTimePass(clock)
         #expect(connector.connections.count == 1)
     }
 
     @Test func revokedFrameStopsForGood() async throws {
         let connector = FakeConnector()
-        let (socket, log) = makeSocket(connector)
+        let (socket, log, clock) = makeSocket(connector)
         await socket.start()
         connector.connections[0].deliver(#"{"t":"revoked"}"#)
         #expect(await eventually { await log.events.last == .revoked })
         #expect(connector.connections[0].closed)
-        try await Task.sleep(for: .milliseconds(100))
+        try await letTimePass(clock)
         #expect(connector.connections.count == 1)
     }
 
     @Test func sleepDisconnectsAndWakeReconnects() async throws {
         let connector = FakeConnector()
-        let (socket, _) = makeSocket(connector)
+        let (socket, _, clock) = makeSocket(connector)
         await socket.start()
         await socket.systemWillSleep()
         #expect(connector.connections[0].closed)
-        try await Task.sleep(for: .milliseconds(100))
+        try await letTimePass(clock)
         #expect(connector.connections.count == 1)
         #expect(await !socket.isConnected)
         await socket.systemDidWake()
@@ -217,11 +302,11 @@ struct HubSocketTests {
 
     @Test func networkLossAndReturn() async throws {
         let connector = FakeConnector()
-        let (socket, _) = makeSocket(connector)
+        let (socket, _, clock) = makeSocket(connector)
         await socket.start()
         await socket.networkPathChanged(isSatisfied: false)
         #expect(connector.connections[0].closed)
-        try await Task.sleep(for: .milliseconds(100))
+        try await letTimePass(clock)
         #expect(connector.connections.count == 1)
         await socket.networkPathChanged(isSatisfied: true)
         #expect(connector.connections.count == 2)

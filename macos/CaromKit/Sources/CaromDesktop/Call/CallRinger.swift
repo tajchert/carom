@@ -37,13 +37,17 @@ public final class CallRinger {
 
     private let player: any RingPlaying
     private let stopDelay: Duration
+    /// Waits for the stop delay. Returns early when the task is cancelled.
+    private let sleep: @MainActor @Sendable (Duration) async -> Void
     private var wanted: Set<String> = []
     private var playing = false
     private var stopTask: Task<Void, Never>?
 
-    public init(player: any RingPlaying, stopDelay: Duration = .milliseconds(250)) {
+    public init(player: any RingPlaying, stopDelay: Duration = .milliseconds(250),
+                sleep: @escaping @MainActor @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
         self.player = player
         self.stopDelay = stopDelay
+        self.sleep = sleep
     }
 
     public func start(_ id: String) {
@@ -60,9 +64,9 @@ public final class CallRinger {
         wanted.remove(id)
         guard wanted.isEmpty, playing else { return }
         stopTask?.cancel()
-        let delay = stopDelay
+        let delay = stopDelay, sleep = sleep
         stopTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
+            await sleep(delay)
             guard !Task.isCancelled, let self, self.wanted.isEmpty else { return }
             self.playing = false
             self.stopTask = nil

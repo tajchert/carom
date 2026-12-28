@@ -93,7 +93,7 @@ public final class NotificationCoordinator {
     @ObservationIgnored private let options: Options
     @ObservationIgnored private let now: @MainActor () -> Date
     /// Waits for the fade and asleep timers. Returns early when the task is cancelled.
-    @ObservationIgnored private let sleep: @Sendable (Duration) async -> Void
+    @ObservationIgnored private let sleep: @MainActor @Sendable (Duration) async -> Void
     @ObservationIgnored private var fadeTasks: [String: Task<Void, Never>] = [:]
     /// Cards the user acted on: they fade even if they would otherwise stay.
     @ObservationIgnored private var handled: Set<String> = []
@@ -117,7 +117,7 @@ public final class NotificationCoordinator {
 
     public init(native: any NativeNotifying, panel: any CardPanelHosting, focus: any FocusStatusProviding,
                 options: Options = Options(), now: @escaping @MainActor () -> Date = { Date() },
-                sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+                sleep: @escaping @MainActor @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
         self.native = native
         self.panel = panel
         self.focus = focus

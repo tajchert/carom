@@ -38,7 +38,11 @@ struct NotificationSwipeTests {
         }
         host.rootView = CardStackView(stack: try #require(c.stacks.first), coordinator: c)
         host.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(350))
+        // The swipe animation closes the old members when it completes.
+        let deadline = ContinuousClock.now + .seconds(30)
+        while c.onPanel != [Fixture.id("c"), Fixture.id("d")], ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         host.rootView = CardStackView(stack: try #require(c.stacks.first), coordinator: c)
         host.layoutSubtreeIfNeeded()
         #expect(c.onPanel == [Fixture.id("c"), Fixture.id("d")])

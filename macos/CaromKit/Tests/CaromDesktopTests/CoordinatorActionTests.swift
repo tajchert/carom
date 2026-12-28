@@ -18,7 +18,7 @@ final class ActionLog {
 @MainActor
 @Suite struct CoordinatorActionTests {
     /// A coordinator whose sends are logged and answered with `delivery`.
-    let timers = CoordinatorTimers()
+    let timers = VirtualTimers()
 
     func make(delivery: ActionDelivery = .accepted(msgId: "a1"), dismissing: Bool = false)
         -> (NotificationCoordinator, ActionLog, FakeNative, FakePanel)

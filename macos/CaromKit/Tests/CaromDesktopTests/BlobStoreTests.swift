@@ -13,14 +13,21 @@ private actor Fetcher {
     private(set) var peak = 0
     var data: [String: Data] = [:]
     var delay: Duration = .zero
+    /// Fetches wait until this many have started, so they overlap however slow the machine is.
+    private var holdUntil = 0
 
     func set(_ id: String, _ d: Data?) { data[id] = d }
     func set(delay: Duration) { self.delay = delay }
+    func hold(until count: Int) { holdUntil = count }
 
     func fetch(_ ref: BlobRef) async -> Data? {
         calls.append(ref.id)
         current += 1
         peak = max(peak, current)
+        let deadline = ContinuousClock.now + .seconds(30)
+        while calls.count < holdUntil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
         if delay > .zero { try? await Task.sleep(for: delay) }
         current -= 1
         return data[ref.id]
@@ -188,7 +195,8 @@ private func files(_ dir: URL) -> [String] {
         let dir = tempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let fetcher = Fetcher()
-        await fetcher.set(delay: .milliseconds(60))
+        await fetcher.hold(until: 4)
+        await fetcher.set(delay: .milliseconds(20))
         var refs: [BlobRef] = []
         for i in 0..<10 {
             let d = png(100 + i)

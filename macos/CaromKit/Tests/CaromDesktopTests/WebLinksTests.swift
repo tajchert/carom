@@ -66,7 +66,7 @@ import UserNotifications
     }
 
     @Test func cardClickOpensThePageAndTakesTheCardOffThePanel() async {
-        let (c, native, _, _) = makeCoordinator(timers: CoordinatorTimers())
+        let (c, native, _, _) = makeCoordinator(timers: VirtualTimers())
         var opened: [URL] = []
         c.openURL = { opened.append($0) }
         await c.posted(Fixture.card(Fixture.posted(app: "com.facebook.katana", appName: "Facebook")))
@@ -77,7 +77,7 @@ import UserNotifications
     }
 
     @Test func cardWithoutALinkOpensNothing() async {
-        let (c, _, _, _) = makeCoordinator(timers: CoordinatorTimers())
+        let (c, _, _, _) = makeCoordinator(timers: VirtualTimers())
         var opened: [URL] = []
         c.openURL = { opened.append($0) }
         await c.posted(Fixture.card(Fixture.posted()))

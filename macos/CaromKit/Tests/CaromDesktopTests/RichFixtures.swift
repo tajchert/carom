@@ -166,16 +166,17 @@ private final class TickClock {
     }
 }
 
-/// The coordinator's fade and asleep timers on virtual time: they fire only when a test calls
+/// Main-actor timers (the coordinator's fade and asleep, the ringer's stop) on virtual time: they fire only when a test calls
 /// `advance(by:)`, so a busy main actor (parallel renders) cannot make them late.
 @MainActor
-final class CoordinatorTimers {
+final class VirtualTimers {
     private var now: Duration = .zero
     private var nextId = 0
     private var waiting: [Int: (deadline: Duration, resume: CheckedContinuation<Void, Never>)] = [:]
 
-    /// The closure the coordinator sleeps with.
-    nonisolated var sleep: @Sendable (Duration) async -> Void {
+    /// The closure the code under test sleeps with. It stays on the main actor, so `settle()`
+    /// really waits for a new timer to register and for a woken one to run.
+    nonisolated var sleep: @MainActor @Sendable (Duration) async -> Void {
         { [self] delay in await self.wait(delay) }
     }
 
@@ -207,13 +208,14 @@ final class CoordinatorTimers {
 }
 
 /// Lets tasks already queued on the main actor (sends, woken timers) run.
+@MainActor
 func settle() async {
     for _ in 0..<20 { await Task.yield() }
 }
 
 @MainActor
 func makeCoordinator(focused: Bool = false, fade: Duration = .seconds(6), asleep: Duration = .seconds(30),
-                     timers: CoordinatorTimers = CoordinatorTimers())
+                     timers: VirtualTimers = VirtualTimers())
     -> (NotificationCoordinator, FakeNative, FakePanel, FakeFocus)
 {
     let native = FakeNative(), panel = FakePanel(), focus = FakeFocus(), clock = TickClock()

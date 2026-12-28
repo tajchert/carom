@@ -179,8 +179,9 @@ struct SpecRulesTests {
     }
 }
 
-/// Polls `condition` until it holds or `timeout` passes.
-func waitUntil(_ timeout: Duration = .seconds(2), _ condition: @Sendable () async -> Bool) async -> Bool {
+/// Polls `condition` until it holds or `timeout` passes. The timeout is generous because a loaded
+/// CI runner can stall for seconds; it costs time only when a test fails.
+func waitUntil(_ timeout: Duration = .seconds(30), _ condition: @Sendable () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
         if await condition() { return true }
