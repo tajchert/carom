@@ -60,6 +60,8 @@ describe("POST /v1/setup", () => {
     const later = await measureSql(() => call("GET", "/v1/devices", { token: device.token }));
     expect(later.rowsWritten).toBe(0);
     expect(first.rowsWritten).toBe(1);
+    // Reading the claim and the token fingerprint again would make it 5.
+    expect(later.rowsRead).toBe(3);
     await expectError(api("POST", "/v1/setup", { body: { ...setupTokenBody(), ...device.keys } }), 409, "conflict");
   });
 

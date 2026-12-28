@@ -51,6 +51,8 @@ export class Hub extends DurableObject<Env> {
   private readonly runtime: HubRuntime;
   /** The fingerprint of the SETUP_TOKEN last seen, so it is hashed once per token. */
   private fingerprint: { token: string; value: string } | null = null;
+  /** Whether the claimed Hub's stored fingerprint matched `fingerprint`, so meta is read once per wake. */
+  private reconciled = false;
   /** Whether meta already holds SETUP_SEALED_KEY, so it is read once per wake, not per request. */
   private sealed = false;
 
@@ -81,15 +83,20 @@ export class Hub extends DurableObject<Env> {
     } catch {
       return; // Unconfigured: the Worker refuses everything but /v1/info, which needs no check.
     }
-    if (this.fingerprint?.token !== token) this.fingerprint = { token, value: await setupFingerprint(token) };
-    if (!isClaimed(this.runtime.sql)) return;
+    if (this.fingerprint?.token !== token) {
+      this.fingerprint = { token, value: await setupFingerprint(token) };
+      this.reconciled = false;
+    }
+    if (this.reconciled || !isClaimed(this.runtime.sql)) return;
     const stored = getMeta(this.runtime.sql, SETUP_FINGERPRINT_KEY);
     if (stored === null) setMeta(this.runtime.sql, SETUP_FINGERPRINT_KEY, this.fingerprint.value);
-    else if (stored !== this.fingerprint.value) await this.wipe();
+    else if (stored !== this.fingerprint.value) return this.wipe();
+    this.reconciled = true;
   }
 
   private async wipe(spent?: string): Promise<void> {
     this.sealed = false;
+    this.reconciled = false;
     await wipe(this.ctx, spent);
   }
 
