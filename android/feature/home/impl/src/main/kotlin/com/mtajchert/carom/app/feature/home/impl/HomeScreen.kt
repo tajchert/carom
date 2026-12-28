@@ -501,7 +501,7 @@ private fun StatusFooter(state: HomeUiState.Paired, mode: PathMode, now: Long) {
                 Text(state.pendingMessages.toString(), style = MaterialTheme.typography.labelMedium, color = colors.onPrimary)
             }
             Text(
-                pluralStringResource(R.plurals.feature_home_pending_short, state.pendingMessages),
+                stringResource(R.string.feature_home_pending_short),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )

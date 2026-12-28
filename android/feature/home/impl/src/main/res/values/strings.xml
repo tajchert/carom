@@ -7,13 +7,8 @@
     <string name="feature_home_not_paired_body">Carom sends notifications and your clipboard between your own devices through your own Hub. Set up a new Hub, or join one from a device that is already paired.</string>
     <string name="feature_home_set_up">Set up Carom</string>
     <string name="feature_home_this_device">This phone</string>
-    <string name="feature_home_hub">Hub: %1$s</string>
     <string name="feature_home_last_sync">Last sync: %1$s</string>
     <string name="feature_home_last_sync_never">Not synced yet.</string>
-    <plurals name="feature_home_pending">
-        <item quantity="one">%1$d message waiting to be sent</item>
-        <item quantity="other">%1$d messages waiting to be sent</item>
-    </plurals>
     <string name="feature_home_apps">Apps</string>
     <string name="feature_home_other_devices">Your devices</string>
     <string name="feature_home_encrypted">Encrypted</string>
@@ -31,10 +26,7 @@
     <string name="feature_home_pill_syncing">Syncing</string>
     <string name="feature_home_pill_offline">Offline</string>
     <string name="feature_home_pill_refused">Refused</string>
-    <plurals name="feature_home_pending_short">
-        <item quantity="one">waiting to send</item>
-        <item quantity="other">waiting to send</item>
-    </plurals>
+    <string name="feature_home_pending_short">waiting to send</string>
     <string name="feature_home_send_clipboard">Send clipboard</string>
     <string name="feature_home_add_device">Add a device</string>
     <string name="feature_home_recent">Recent</string>
