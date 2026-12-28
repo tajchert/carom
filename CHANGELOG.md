@@ -3,7 +3,7 @@
 All notable changes to Carom are listed here. Versions apply to the whole project: the Android app,
 the Mac app and the Hub are released together under one `vX.Y.Z` tag.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-28
 
 Fixes and polish from a review of the whole project. The Hub API and message formats are
 unchanged, so these versions work with 1.2.1.
@@ -356,6 +356,7 @@ encrypted, through a small Hub that runs on your own Cloudflare account on the f
 - **Free plan quota.** A flood of requests from many addresses can use up the Free plan's 100k daily
   requests, and the Hub then pauses until the next day. Your data stays safe.
 
+[1.3.0]: https://github.com/tajchert/carom/releases/tag/v1.3.0
 [1.2.1]: https://github.com/tajchert/carom/releases/tag/v1.2.1
 [1.1.3]: https://github.com/tajchert/carom/releases/tag/macos-v1.1.3
 [1.1.2]: https://github.com/tajchert/carom/releases/tag/macos-v1.1.2
