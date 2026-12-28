@@ -131,6 +131,33 @@ struct PersistTests {
         #expect(await mac.recorder.messages.count == 2)
     }
 
+    @Test("a burst of socket messages shares state writes and acks, saved before each ack")
+    func batchesSocketMessages() async throws {
+        let hub = FakeHub()
+        let (mac, store) = await device("Mac", hub: hub, delay: .seconds(3600))
+        let (phone, _) = await device("Pixel", kind: .phone, hub: hub, delay: .seconds(3600))
+        try await mac.engine.setup(hubURL: hubURL, setupToken: hub.setupToken)
+        try await pair(phone, via: mac)
+        for i in 0..<40 { _ = try await phone.engine.send(ClipboardSet(text: "\(i)")) }
+        let frames = await hub.messageFrames(for: await mac.id)
+        let last = try #require(frames.last)
+        #expect(frames.count == 40)
+
+        await mac.engine.flushState()
+        let before = store.saves
+        let seenAtAck = OSAllocatedUnfairLock<[Int]>(initialState: [])
+        let connector = FrameConnector(frames: frames.map(\.text)) { _ in
+            seenAtAck.withLock { $0.append(store.load()?.seen.count ?? 0) }
+        }
+        _ = await mac.engine.startRealtime(connector: connector)
+        #expect(await waitUntil { connector.acks.last == last.seq })
+        #expect(await mac.recorder.messages.count == 40)
+        #expect(connector.acks.count <= 3)
+        #expect(store.saves - before <= 3)
+        #expect(seenAtAck.withLock { $0.last } == 40)
+        await mac.engine.stopRealtime()
+    }
+
     @Test("a wipe cancels the pending write")
     func wipeCancels() async throws {
         let hub = FakeHub()

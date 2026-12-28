@@ -45,6 +45,12 @@ public actor SyncEngine {
     private var delivering: Set<String> = []
     /// Revokes and rekey retries in progress; a retry waits until there are none.
     private var rekeysRunning = 0
+    /// Socket messages not handled yet, in seq order. None of them is acknowledged, so the Hub
+    /// sends them again on the next connection.
+    private var inbox: [InboundMessage] = []
+    private var inboxTask: Task<Void, Never>?
+    /// The wait before messages held back by a failed refresh are tried again.
+    private var inboxPause: Task<Void, Never>?
     /// The receiver's view of `state.seen` and `state.sent`, kept between messages so each
     /// message does not copy them. Nil means rebuild from `state`.
     private var receiveLookups: ReceiveLookups?
@@ -424,6 +430,7 @@ public actor SyncEngine {
         await republishIfStale()
         await learnCurrentKeyringMembers(listing: listing)
         await rebuildDirectory(listing: listing, applied: applied)
+        inboxPause?.cancel()
     }
 
     /// SPEC §5.3 transitional trust for a device that got the newest key through a welcome
@@ -846,32 +853,50 @@ public actor SyncEngine {
                 throw error
             }
             guard let last = page.messages.map(\.seq).max() else { break }
-            await process(page.messages)
+            let (handled, failure) = await process(page.messages)
             // The seen ids and the rest of the page's effects are durable before the Hub forgets it.
             guard persistNow() else { throw SyncError.store("state save failed") }
-            try await hub.ack(upTo: last)
-            total += page.messages.count
+            if handled > 0 { try await hub.ack(upTo: failure == nil ? last : page.messages[handled - 1].seq) }
+            total += handled
+            if let failure { throw failure }
             if !page.more { break }
         }
         return total
     }
 
     /// Runs the SPEC §3.3 checks on each message, dispatches the good ones, and drops the rest.
-    /// The caller acknowledges the highest seq afterwards in every case.
-    public func process(_ messages: [InboundMessage]) async {
-        guard let current = secrets?.current?.kv else { return }
+    /// The caller acknowledges the first `handled` messages. The rest could not be judged because
+    /// the directory refresh they need failed with `failure`; they must stay unacknowledged.
+    private func process(_ messages: [InboundMessage]) async -> (handled: Int, failure: (any Error)?) {
+        guard let current = secrets?.current?.kv else { return (messages.count, nil) }
         // A newer kv than ours means a rekey we have not seen; an unknown sender may be a device
         // that just paired. Refresh once before judging the batch.
         let needsRefresh = messages.contains { m in
             (m.envelope["kv"]?.safeInt ?? 0) > current
                 || (m.envelope["from"]?.stringValue).map { state.directory[$0] == nil } ?? false
         }
-        if needsRefresh { try? await refreshDirectory() }
-        for m in messages { await receive(m.envelope) }
+        var failure: (any Error)?
+        if needsRefresh {
+            do { try await refreshDirectoryAnew() } catch where Self.isTransient(error) { failure = error } catch {}
+        }
+        for (i, m) in messages.enumerated() {
+            guard await receive(m.envelope, isDirectoryFresh: failure == nil) else { return (i, failure) }
+        }
+        return (messages.count, nil)
     }
 
-    private func receive(_ envelope: JSON) async {
-        guard let s = secrets, let selfId = state.deviceId else { return }
+    /// A refresh that failed this way can succeed later: the Hub was unreachable or busy, or the
+    /// Keychain refused the new key.
+    private static func isTransient(_ error: any Error) -> Bool {
+        if let error = error as? HubError { return error.isRetryable }
+        if case SyncError.store = error { return true }
+        return false
+    }
+
+    /// Returns false when the message was not handled: it would be dropped, but only because the
+    /// directory or keyring is out of date.
+    private func receive(_ envelope: JSON, isDirectoryFresh: Bool) async -> Bool {
+        guard let s = secrets, let selfId = state.deviceId else { return true }
         let now = clock()
         // Taken out of the property so the insert below does not copy the set.
         var lookups = receiveLookups ?? ReceiveLookups(state)
@@ -895,12 +920,78 @@ public actor SyncEngine {
             // The seen mark is written with the next debounced save or the ack, whichever comes
             // first, so a crash in between can show a message twice: delivery is at least once.
             persist()
-            guard let sender = state.directory[r.envelope.from]?.record else { return }
+            guard let sender = state.directory[r.envelope.from]?.record else { return true }
             await handler?.handle(IncomingMessage(received: r, sender: sender))
         case .failure(let e):
+            if !isDirectoryFresh {
+                let isNewerKv = (envelope["kv"]?.safeInt ?? 0) > (s.current?.kv ?? 0)
+                if e == .untrustedSender || (e == .unknownKv && isNewerKv) { return false }
+            }
             log.info("message dropped: \(e.rawValue, privacy: .public)")
             await emit(.messageDropped(e))
         }
+        return true
+    }
+
+    /// Queues a socket message. Messages that arrive close together share one state write and ack.
+    private func enqueue(_ message: InboundMessage) {
+        inbox.append(message)
+        guard inboxTask == nil else { return }
+        inboxTask = Task { await self.drainInbox() }
+    }
+
+    private func drainInbox() async {
+        var failures = 0
+        while !inbox.isEmpty {
+            if await handleInboxBatch() {
+                failures = 0
+                continue
+            }
+            let delay = min(config.retryMaxMs, config.retryBaseMs << min(failures, 16))
+            failures += 1
+            let pause = Task { _ = try? await Task.sleep(for: .milliseconds(delay)) }
+            inboxPause = pause
+            await pause.value
+            inboxPause = nil
+            if socket == nil { inbox = [] }
+        }
+        inboxTask = nil
+    }
+
+    /// Handles what is in the inbox and what arrives within `ackDelay`, up to a page, then
+    /// acknowledges it. Returns false when a message had to be held back.
+    private func handleInboxBatch() async -> Bool {
+        var count = 0
+        var upTo = 0
+        var heldBack = false
+        while !inbox.isEmpty, !heldBack, count < config.fetchLimit {
+            let batch = Array(inbox.prefix(config.fetchLimit - count))
+            inbox.removeFirst(batch.count)
+            let handled = await process(batch).handled
+            if handled > 0 { upTo = max(upTo, batch[handled - 1].seq) }
+            count += handled
+            if handled < batch.count {
+                inbox.insert(contentsOf: batch[handled...], at: 0)
+                heldBack = true
+            } else if inbox.isEmpty {
+                try? await Task.sleep(for: config.ackDelay)
+            }
+        }
+        if count > 0 { await acknowledge(upTo: upTo) }
+        return !heldBack
+    }
+
+    private func acknowledge(upTo seq: Int) async {
+        // Flush before the ack: the Hub deletes what we ack, and only the saved seen ids
+        // stop a redelivery from being handled twice. A failed write leaves it unacked.
+        guard persistNow() else { return }
+        if let socket, await socket.sendAck(upTo: seq) { return }
+        try? await requireHub().ack(upTo: seq)
+    }
+
+    private func clearInbox() {
+        inbox = []
+        inboxPause?.cancel()
     }
 
     // MARK: - Blobs
@@ -940,7 +1031,13 @@ public actor SyncEngine {
         socket = ws
         realtime.started()
         socketTask = Task { [weak self] in
-            for await event in ws.events { await self?.handle(event) }
+            for await event in ws.events {
+                if case .frame(.msg(let seq, let envelope)) = event {
+                    await self?.enqueue(InboundMessage(seq: seq, envelope: envelope))
+                } else {
+                    await self?.handle(event)
+                }
+            }
         }
         await ws.start()
         return ws
@@ -948,6 +1045,7 @@ public actor SyncEngine {
 
     public func stopRealtime() async {
         persistNow()
+        clearInbox()
         realtime.stopped()
         socketTask?.cancel()
         socketTask = nil
@@ -955,20 +1053,18 @@ public actor SyncEngine {
         socket = nil
     }
 
-    /// Handles one socket event. `startRealtime` calls this; it is public for apps that run the
-    /// socket themselves.
+    /// Handles one socket event. `startRealtime` calls this, except for messages, which it
+    /// batches; it is public for apps that run the socket themselves.
     public func handle(_ event: HubSocket.Event) async {
         switch event {
         case .connected:
+            clearInbox()  // the Hub sends everything unacknowledged again
             try? await refreshDirectory()
             await flushOutbox(ignoringBackoff: true)
         case .frame(.msg(let seq, let envelope)):
-            await process([InboundMessage(seq: seq, envelope: envelope)])
-            // Flush before the ack: the Hub deletes what we ack, and only the saved seen ids
-            // stop a redelivery from being handled twice. A failed write leaves it unacked.
-            guard persistNow() else { return }
-            if let socket, await socket.sendAck(upTo: seq) { return }
-            try? await requireHub().ack(upTo: seq)
+            if await process([InboundMessage(seq: seq, envelope: envelope)]).handled == 1 {
+                await acknowledge(upTo: seq)
+            }
         case .frame(.dir):
             try? await refreshDirectory()
         case .frame(.pair(let pairId, let candidate)):
@@ -1121,6 +1217,7 @@ public actor SyncEngine {
     @discardableResult
     public func wipe() async -> Bool {
         realtime.stopped()
+        clearInbox()
         let ws = socket
         socket = nil
         socketTask?.cancel()

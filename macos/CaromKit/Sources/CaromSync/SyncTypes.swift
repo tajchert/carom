@@ -25,6 +25,10 @@ public struct SyncConfiguration: Sendable {
     /// `flushState()` write at once. Zero writes every change at once.
     public var persistDelay: Duration = .seconds(1)
 
+    /// After handling a socket message, wait this long for more before writing the state and
+    /// acknowledging them together.
+    public var ackDelay: Duration = .milliseconds(50)
+
     public init(deviceName: String) { self.deviceName = deviceName }
 }
 

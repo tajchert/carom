@@ -191,6 +191,86 @@ struct RecoveryTests {
         #expect(await hub.activeIds() == [await phone.id])
         #expect(await hub.keyringVersions() == [2])
     }
+
+    // MARK: Messages that need a directory refresh
+
+    /// The phone rekeys and sends under the new key, which the Mac has not fetched yet.
+    private func messageUnderNewKey() async throws -> (hub: FakeHub, mac: TestDevice) {
+        let (hub, mac, phone) = try await pairedDevices()
+        try await phone.engine.rekey()
+        guard case .sent = try await phone.engine.send(ClipboardSet(text: "new key")) else {
+            Issue.record("not sent")
+            return (hub, mac)
+        }
+        return (hub, mac)
+    }
+
+    @Test("a message is held back, not acknowledged, while the refresh it needs fails")
+    func holdsMessageBack() async throws {
+        let (hub, mac) = try await messageUnderNewKey()
+        let macId = await mac.id
+        // One failure for the refresh on `.connected`, two for the message.
+        await hub.fail(.devices, [serverError, serverError, serverError])
+        let connector = FrameConnector(frames: await hub.messageFrames(for: macId).map(\.text))
+        _ = await mac.engine.startRealtime(connector: connector)
+        #expect(await waitUntil { !connector.acks.isEmpty })
+        #expect(await mac.recorder.messages.map(\.message) == [.clipboardSet(ClipboardSet(text: "new key"))])
+        #expect(await !mac.recorder.events.contains(.messageDropped(.unknownKv)))
+        await mac.engine.stopRealtime()
+    }
+
+    @Test("a pull stops before a message it could not judge")
+    func pullHoldsMessageBack() async throws {
+        let (hub, mac) = try await messageUnderNewKey()
+        let macId = await mac.id
+        await hub.fail(.keyring, [serverError])
+        await #expect(throws: HubError.self) { try await mac.engine.fetchMessages() }
+        #expect(await hub.pendingCount(for: macId) == 1)
+        #expect(try await mac.engine.fetchMessages() == 1)
+        #expect(await mac.recorder.messages.count == 1)
+        #expect(await hub.pendingCount(for: macId) == 0)
+    }
+
+    @Test("a refresh refused for good still drops the message, so it cannot block the rest")
+    func permanentFailureDrops() async throws {
+        let (hub, mac) = try await messageUnderNewKey()
+        await hub.fail(.devices, [.api(HubAPIError(status: 400, code: .badRequest, message: ""))])
+        #expect(try await mac.engine.fetchMessages() == 1)
+        #expect(await mac.recorder.events.contains(.messageDropped(.unknownKv)))
+    }
+}
+
+/// Delivers `frames` on the first connection and records the acks sent back.
+final class FrameConnector: WebSocketConnector {
+    private let state: OSAllocatedUnfairLock<(frames: [String], acks: [Int])>
+    private let onAck: @Sendable (Int) -> Void
+
+    init(frames: [String], onAck: @escaping @Sendable (Int) -> Void = { _ in }) {
+        state = OSAllocatedUnfairLock(initialState: (frames, []))
+        self.onAck = onAck
+    }
+
+    var acks: [Int] { state.withLock { $0.acks } }
+    func connect(url: URL, token: String) -> any WebSocketConnection { Connection(self) }
+
+    private final class Connection: WebSocketConnection {
+        let owner: FrameConnector
+        let idle = PingConnection()
+        init(_ owner: FrameConnector) { self.owner = owner }
+
+        func receive() async throws -> WebSocketMessage {
+            if let next = owner.state.withLock({ $0.frames.isEmpty ? nil : $0.frames.removeFirst() }) { return .text(next) }
+            return try await idle.receive()
+        }
+        func send(_ text: String) async throws {
+            guard let upTo = try JSON.parse(text)["up_to"]?.safeInt else { return }
+            owner.onAck(upTo)
+            owner.state.withLock { $0.acks.append(upTo) }
+        }
+        func sendPing() async throws {}
+        func close(grace: Duration) { idle.close(grace: grace) }
+        var closeCode: Int? { nil }
+    }
 }
 
 /// A connection whose first pong arrives only after `open()`.

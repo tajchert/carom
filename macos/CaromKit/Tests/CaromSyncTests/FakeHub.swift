@@ -94,6 +94,13 @@ actor FakeHub {
     func forceRemove(_ id: String) { devices[id] = nil }
 
     func framesFor(_ id: String) -> [ServerFrame] { frames[id] ?? [] }
+    /// The `msg` frames pushed to `id`, as sent over the WebSocket.
+    func messageFrames(for id: String) -> [(seq: Int, text: String)] {
+        framesFor(id).compactMap {
+            guard case .msg(let seq, let envelope) = $0 else { return nil }
+            return (seq, JSON.object(["t": "msg", "seq": JSON(seq), "envelope": envelope]).serialized())
+        }
+    }
     func activeIds() -> [String] { devices.values.filter(\.active).map(\.id).sorted() }
     func pendingCount(for id: String) -> Int { messages.filter { $0.pending.contains(id) }.count }
     func keyringVersions() -> [Int] { keyring.keys.sorted() }
