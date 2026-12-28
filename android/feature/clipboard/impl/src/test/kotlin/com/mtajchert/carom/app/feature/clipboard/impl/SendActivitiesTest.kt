@@ -6,10 +6,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Bundle
 import android.os.PersistableBundle
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.mtajchert.carom.app.core.data.sync.CaromSync
+import com.mtajchert.carom.app.core.data.sync.SendResult
 import com.mtajchert.carom.app.core.domain.SendClipboardUseCase
 import com.mtajchert.carom.app.core.testing.sync.FakeCaromSync
 import com.mtajchert.carom.app.core.testing.sync.FakeSyncWorkScheduler
@@ -24,6 +27,8 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Named
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -54,12 +59,29 @@ class SendActivitiesTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val sync = FakeCaromSync()
+
+    /** Holds every send until completed; completed by default. */
+    private var gate = CompletableDeferred(Unit)
+    private val gated = object : CaromSync by sync {
+        override suspend fun send(
+            type: String,
+            body: JsonObject,
+            replyTo: String?,
+            replyToSender: String?,
+            onlyTo: Set<String>?,
+            collapse: Boolean,
+            ttlS: Long?,
+        ): SendResult {
+            gate.await()
+            return sync.send(type, body, replyTo, replyToSender, onlyTo, collapse, ttlS)
+        }
+    }
     private val echo = EchoGuard()
     private val targets = FakeSendTargets()
 
     @BindValue
     @JvmField
-    val sender: ClipboardSender = ClipboardSender(SendClipboardUseCase(sync, FakeSyncWorkScheduler()), echo, targets)
+    val sender: ClipboardSender = ClipboardSender(SendClipboardUseCase(gated, FakeSyncWorkScheduler()), echo, targets)
 
     private fun setClipboard(text: String, sensitive: Boolean = false) {
         val clip = ClipData.newPlainText("test", text)
@@ -150,6 +172,49 @@ class SendActivitiesTest {
         ).setup()
         idle()
         assertTrue(sync.sent.isEmpty())
+    }
+
+    @Test
+    fun `recreating the send activity mid-send sends once and still finishes`() {
+        setClipboard("rotate")
+        gate = CompletableDeferred()
+        val controller = Robolectric.buildActivity(ClipboardSendActivity::class.java).setup()
+        controller.get().onWindowFocusChanged(true)
+        idle()
+
+        controller.recreate()
+        controller.get().onWindowFocusChanged(true)
+        gate.complete(Unit)
+        idle()
+
+        assertEquals(1, sync.sent.size)
+        assertTrue(controller.get().isFinishing)
+    }
+
+    @Test
+    fun `recreating the share target mid-send sends once and finishes`() {
+        gate = CompletableDeferred()
+        val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "shared link")
+        val controller = Robolectric.buildActivity(ShareTargetActivity::class.java, intent).setup()
+        idle()
+
+        controller.recreate()
+        gate.complete(Unit)
+        idle()
+
+        assertEquals(1, sync.sent.size)
+        assertTrue(controller.get().isFinishing)
+    }
+
+    @Test
+    fun `a send activity restored without its send just finishes`() {
+        setClipboard("gone")
+        val saved = Bundle().apply { putBoolean("handled", true) }
+        val controller = Robolectric.buildActivity(ClipboardSendActivity::class.java).create(saved)
+        idle()
+
+        assertTrue(sync.sent.isEmpty())
+        assertTrue(controller.get().isFinishing)
     }
 
     @Test

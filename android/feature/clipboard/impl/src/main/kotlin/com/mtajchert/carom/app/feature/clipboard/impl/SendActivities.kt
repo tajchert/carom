@@ -9,12 +9,20 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.annotation.StringRes
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewModelScope
 import com.mtajchert.carom.app.core.domain.ClipboardSendOutcome
 import com.mtajchert.carom.app.feature.clipboard.api.ClipboardSend
 import dagger.hilt.android.AndroidEntryPoint
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @StringRes
@@ -29,6 +37,17 @@ internal fun ClipboardSendOutcome?.messageRes(): Int = when (this) {
     null -> R.string.feature_clipboard_echo
 }
 
+/** Holds the send across rotation and other recreations, so it runs once and the new activity finishes. */
+@HiltViewModel
+class ClipboardSendViewModel @Inject constructor(private val sender: ClipboardSender) : ViewModel() {
+    var outcome: Deferred<ClipboardSendOutcome?>? = null
+        private set
+
+    fun send(text: String, sensitive: Boolean): Deferred<ClipboardSendOutcome?> = outcome
+        // Not cancelled when the activity goes away: a half-done send would wait in the outbox unflushed.
+        ?: viewModelScope.async { withContext(NonCancellable) { sender.send(text, sensitive) } }.also { outcome = it }
+}
+
 /**
  * Transparent activity behind the tile, the in-app button and the ongoing notification action.
  * Android blocks background clipboard reads, so it reads once it has window focus, sends,
@@ -36,13 +55,16 @@ internal fun ClipboardSendOutcome?.messageRes(): Int = when (this) {
  */
 @AndroidEntryPoint
 class ClipboardSendActivity : ComponentActivity() {
-    @Inject lateinit var sender: ClipboardSender
+    private val viewModel: ClipboardSendViewModel by viewModels()
 
     private var handled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handled = savedInstanceState?.getBoolean(STATE_HANDLED) == true
+        if (!handled) return
+        // Recreated: wait for the send in flight; after process death there is none left to wait for.
+        viewModel.outcome?.let(::finishAfter) ?: finish()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -59,7 +81,11 @@ class ClipboardSendActivity : ComponentActivity() {
             finishWith(ClipboardSendOutcome.EMPTY)
             return
         }
-        lifecycleScope.launch { finishWith(sender.send(clip.text, clip.sensitive)) }
+        finishAfter(viewModel.send(clip.text, clip.sensitive))
+    }
+
+    private fun finishAfter(outcome: Deferred<ClipboardSendOutcome?>) {
+        lifecycleScope.launch { finishWith(outcome.await()) }
     }
 
     private fun finishWith(status: ClipboardSendOutcome?) {
@@ -78,7 +104,7 @@ class ClipboardSendActivity : ComponentActivity() {
  */
 @AndroidEntryPoint
 class ShareTargetActivity : ComponentActivity() {
-    @Inject lateinit var sender: ClipboardSender
+    private val viewModel: ClipboardSendViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,8 +113,15 @@ class ShareTargetActivity : ComponentActivity() {
             finishWith(ClipboardSendOutcome.EMPTY)
             return
         }
+        val running = viewModel.outcome
+        // Recreated after process death: the first instance may have sent it already, so never send twice.
+        if (running == null && savedInstanceState != null) {
+            finish()
+            return
+        }
         // The shared text is not known to be sensitive; password managers use the clipboard path.
-        lifecycleScope.launch { finishWith(sender.send(text, sensitive = false)) }
+        val outcome = running ?: viewModel.send(text, sensitive = false)
+        lifecycleScope.launch { finishWith(outcome.await()) }
     }
 
     private fun finishWith(status: ClipboardSendOutcome?) {
