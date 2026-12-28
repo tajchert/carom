@@ -325,18 +325,6 @@ actor FakeHub {
                            more: mine.count > limit)
     }
 
-    func putBlob(_ token: String?, _ id: String, _ ct: Data) throws(HubError) -> BlobInfo {
-        _ = try caller(token)
-        guard B64.encode(Crypto.sha256(ct)) == id else { throw fail(400, "bad_request") }
-        blobs[id] = ct
-        return BlobInfo(id: id, size: ct.count, expiresAt: now + 3_600_000)
-    }
-
-    func hasBlob(_ token: String?, _ id: String) throws(HubError) -> Bool {
-        _ = try caller(token)
-        return blobs[id] != nil
-    }
-
     func getBlob(_ token: String?, _ id: String) throws(HubError) -> Data? {
         _ = try caller(token)
         return blobs[id]
@@ -389,9 +377,5 @@ struct FakeHubClient: HubAPI {
     }
     func fetchMessages(limit: Int) async throws(HubError) -> MessagePage { try await hub.fetch(token, limit) }
     func ack(upTo: Int) async throws(HubError) { try await hub.ack(token, upTo) }
-    func putBlob(id: String, ct: Data, ttlS: Int, msgId: String?) async throws(HubError) -> BlobInfo {
-        try await hub.putBlob(token, id, ct)
-    }
-    func headBlob(id: String, touchTtlS: Int?) async throws(HubError) -> Bool { try await hub.hasBlob(token, id) }
     func getBlob(id: String) async throws(HubError) -> Data? { try await hub.getBlob(token, id) }
 }

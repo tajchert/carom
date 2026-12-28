@@ -108,19 +108,6 @@ public struct DeviceListing: Sendable, Equatable {
     }
 }
 
-/// The answer to `PUT /v1/blobs/:id`.
-public struct BlobInfo: Sendable, Equatable {
-    public var id: String
-    public var size: Int
-    /// Unix ms.
-    public var expiresAt: Int
-    public init(id: String, size: Int, expiresAt: Int) {
-        self.id = id
-        self.size = size
-        self.expiresAt = expiresAt
-    }
-}
-
 public struct PostResult: Sendable, Equatable {
     /// nil when the post was superseded by a newer message in its collapse slot.
     public var seq: Int?
