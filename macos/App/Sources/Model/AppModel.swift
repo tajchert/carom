@@ -207,6 +207,7 @@ final class AppModel {
     @ObservationIgnored private var realtimeTask: Task<Void, Never>?
     @ObservationIgnored private var resyncRequested = false
     @ObservationIgnored private var terminationObserver: NSObjectProtocol?
+    @ObservationIgnored private var activationObserver: NSObjectProtocol?
     @ObservationIgnored private var outboxTask: Task<Void, Never>?
     @ObservationIgnored private var unreachableTask: Task<Void, Never>?
     @ObservationIgnored private var keyRetryTask: Task<Void, Never>?
@@ -216,6 +217,7 @@ final class AppModel {
     @ObservationIgnored private var suppressCopiesUntil = Date.distantPast
     @ObservationIgnored private var watcherRunning = false
     @ObservationIgnored private var sawNetworkPath = false
+    @ObservationIgnored private var networkUp = true
     @ObservationIgnored private var liveUpdates: [(id: String, posted: NotificationPosted)] = []
     @ObservationIgnored private var codeClearTask: Task<Void, Never>?
     @ObservationIgnored private var lateCount = 0
@@ -341,10 +343,15 @@ final class AppModel {
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.shutdown() }
             }
+            activationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshSystemAccess() }
+            }
         }
         launchAtLogin = loginItem.isEnabled
         pasteboardAccess = clipboard.accessBehavior
-        notificationsAllowed = await presenter.authorizationState()
+        await refreshNotificationAccess()
         trace("notifications allowed=\(notificationsAllowed.map { String($0) } ?? "undecided")")
         if let problem {
             phase = .keysUnavailable(problem)
@@ -611,8 +618,12 @@ final class AppModel {
 
     func systemDidWake() {
         guard phase == .ready, connection != .stopped else { return }
-        connection = .connecting
-        armUnreachable()
+        if networkUp {
+            connection = .connecting
+            armUnreachable()
+        } else {
+            connection = .noNetwork  // the path observer only reports changes
+        }
         let socket = self.socket, sync = self.sync
         Task {
             await socket?.systemDidWake()
@@ -626,6 +637,7 @@ final class AppModel {
         // not news: forwarding it would make the socket drop the connection it just opened.
         let first = !sawNetworkPath
         sawNetworkPath = true
+        networkUp = up
         if first, up { return }
         guard phase == .ready, connection != .stopped else { return }
         if up {
@@ -1025,6 +1037,12 @@ final class AppModel {
         }
     }
 
+    /// Permissions that can change behind the app's back.
+    func refreshSystemAccess() {
+        refreshPasteboardAccess()
+        Task { await refreshNotificationAccess() }
+    }
+
     func refreshPasteboardAccess() {
         pasteboardAccess = clipboard.accessBehavior
         updateWatcher()
@@ -1159,6 +1177,8 @@ final class AppModel {
         watcherRunning = false
         if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
         terminationObserver = nil
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
+        activationObserver = nil
     }
 
     /// Called before the app quits: writes state the engine has not saved yet.
@@ -1173,6 +1193,7 @@ final class AppModel {
         resetLocalState()
         banners = []
         if let clockDrift { showClockBanner(clockDrift) }
+        if notificationsAllowed == false { showNotificationsOffBanner() }
         phase = .onboarding
         request(.onboarding)
     }
@@ -1270,7 +1291,26 @@ final class AppModel {
     }
 
     func requestNotificationPermission() async {
-        notificationsAllowed = await presenter.requestAuthorization()
+        setNotificationsAllowed(await presenter.requestAuthorization())
+    }
+
+    /// Re-reads the permission: the user may change it in System Settings at any time.
+    func refreshNotificationAccess() async {
+        setNotificationsAllowed(await presenter.authorizationState())
+    }
+
+    private func setNotificationsAllowed(_ allowed: Bool?) {
+        // Added only on the change to denied, so a dismissed banner stays dismissed.
+        if allowed != false {
+            dismissBanner(kind: .notificationsOff)
+        } else if notificationsAllowed != false {
+            showNotificationsOffBanner()
+        }
+        notificationsAllowed = allowed
+    }
+
+    private func showNotificationsOffBanner() {
+        addBanner(Banner(kind: .notificationsOff, message: UserMessages.notificationsOff, style: .warning))
     }
 
     /// Onboarding: one user-initiated read of the clipboard. On macOS 15.4+ this makes Carom
@@ -1282,6 +1322,7 @@ final class AppModel {
     }
 
     func finishOnboarding() async {
+        guard deviceId != nil else { return }  // no keys: nothing to finish
         preferences.onboardingComplete = true
         savePreferences()
         refreshPasteboardAccess()

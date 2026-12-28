@@ -7,6 +7,7 @@ enum UserMessages {
     static let tokenRejected = "Your Hub refused the request because this device was removed. Pair again to continue."
     static let revoked = "This Mac was removed from your devices. Set it up again to continue."
     static let hubUnreachable = "Can't reach your Hub. Carom keeps trying in the background."
+    static let notificationsOff = "Notifications are off for Carom."
     static let pairingRejected = "A device tried to join but failed the security check. It was turned away."
     static let nothingToSend = "There's no text on the clipboard to send."
     static let noClipboardTargets = "No device takes clipboard items from this Mac. Check Settings › Clipboard."

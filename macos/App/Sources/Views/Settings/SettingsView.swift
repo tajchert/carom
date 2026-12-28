@@ -20,7 +20,7 @@ struct SettingsView: View {
         }
         .frame(width: 560)
         .frame(minHeight: 420)
-        .onAppear { model.refreshPasteboardAccess() }
+        .onAppear { model.refreshSystemAccess() }
     }
 }
 

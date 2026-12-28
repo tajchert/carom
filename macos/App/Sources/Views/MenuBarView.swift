@@ -50,7 +50,7 @@ struct MenuBarView: View {
         }
         .frame(width: 348)
         .animation(.default, value: model.statusMessage)
-        .onAppear { model.refreshPasteboardAccess() }
+        .onAppear { model.refreshSystemAccess() }
     }
 
     private var header: some View {

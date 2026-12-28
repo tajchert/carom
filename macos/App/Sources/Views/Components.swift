@@ -32,6 +32,10 @@ struct BannerView: View {
                     }
                     .controlSize(.small)
                 }
+                if banner.kind == .notificationsOff {
+                    Link("Open System Settings", destination: Links.notificationSettings)
+                        .font(.callout)
+                }
                 if banner.kind == .revoked, model.phase == .onboarding {
                     Button("Set Up…") { model.request(.onboarding) }
                         .controlSize(.small)

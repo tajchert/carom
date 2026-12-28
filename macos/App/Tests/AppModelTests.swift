@@ -786,6 +786,41 @@ struct AppModelTests {
         #expect(h.model.menuBarState == .attention)
     }
 
+    @Test func onboardingCannotFinishWithoutKeys() async {
+        let h = Harness(configured: false)
+        await h.start()
+        await h.model.finishOnboarding()
+        #expect(h.model.phase == .onboarding)
+        #expect(h.hotkey.handler == nil)
+    }
+
+    @Test func wakingWithoutANetworkSaysSo() async {
+        let h = Harness()
+        await h.start()
+        h.model.networkChanged(false)
+        h.model.systemWillSleep()
+        h.model.systemDidWake()
+        #expect(h.model.connection == .noNetwork)
+        h.model.networkChanged(true)
+        #expect(h.model.connection == .connecting)
+    }
+
+    @Test func deniedNotificationsShowABannerUntilAllowed() async {
+        let h = Harness()
+        h.presenter.state = false
+        await h.start()
+        #expect(h.model.banners.map(\.kind) == [.notificationsOff])
+        h.model.dismissBanner(h.model.banners[0])
+        await h.model.refreshNotificationAccess()
+        #expect(h.model.banners.isEmpty)
+        h.presenter.state = true
+        await h.model.refreshNotificationAccess()
+        #expect(h.model.notificationsAllowed == true)
+        h.presenter.state = false
+        await h.model.refreshNotificationAccess()
+        #expect(h.model.banners.map(\.kind) == [.notificationsOff])
+    }
+
     @Test func quittingReleasesTheHotkey() async {
         let h = Harness()
         await h.start()

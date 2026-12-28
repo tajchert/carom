@@ -14,6 +14,14 @@ struct OnboardingView: View {
         case permissions
         case done
 
+        /// Steps that only make sense once this Mac has its keys.
+        var needsDevice: Bool {
+            switch self {
+            case .name, .permissions, .done: true
+            default: false
+            }
+        }
+
         /// Steps where an incoming `carom://` link may still start enrollment.
         var acceptsLink: Bool {
             switch self {
@@ -58,6 +66,7 @@ struct OnboardingView: View {
         .frame(width: 520, height: 480)
         .animation(.easeInOut(duration: 0.2), value: step)
         .onAppear {
+            restartIfWiped()
             guard !started else { return }
             started = true
             // Resume after connecting (for example the app quit before naming the device).
@@ -72,9 +81,15 @@ struct OnboardingView: View {
             if phase == .ready, step == .welcome || step == .connect || step == .hubHelp {
                 step = .done
             }
+            restartIfWiped()
             // Keys readable again after "Try Again", but naming wasn't finished.
             if phase == .onboarding, model.deviceId != nil, step == .welcome { step = .name }
         }
+    }
+
+    /// "Pair Again" or a revoke erased the keys: the window keeps its step, so start over.
+    private func restartIfWiped() {
+        if model.phase == .onboarding, model.deviceId == nil, step.needsDevice { step = .welcome }
     }
 
     /// A `carom://` link opened the app: ask before using it, and only while still connecting.

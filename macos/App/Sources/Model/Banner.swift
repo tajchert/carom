@@ -13,6 +13,8 @@ struct Banner: Identifiable, Equatable, Sendable {
         case sendFailed
         /// This Mac's clock is far from the Hub's: messages are refused until it is fixed.
         case clockSkew
+        /// macOS notification permission is denied.
+        case notificationsOff
     }
 
     enum Style: Sendable { case info, warning, error }
