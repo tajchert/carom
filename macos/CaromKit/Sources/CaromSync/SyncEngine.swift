@@ -50,6 +50,8 @@ public actor SyncEngine {
     private var rekeysRunning = 0
     /// Counts revokes, so a rekey retry can tell that one started during its refresh.
     private var revokesStarted = 0
+    private var rekeyRetry = RepairRetry()
+    private var publishRetry = RepairRetry()
     /// Socket messages not handled yet, in seq order. None of them is acknowledged, so the Hub
     /// sends them again on the next connection.
     private var inbox: [InboundMessage] = []
@@ -80,6 +82,24 @@ public actor SyncEngine {
             keys[msgId] = ref.key
             types[msgId] = ref.type
             sessions[msgId] = ref.session
+        }
+    }
+
+    /// When a failed background repair (a rekey or a record publish) may run again.
+    private struct RepairRetry {
+        private var attempts = 0
+        private var nextAttemptAt = 0
+        /// Failed in a way that waiting does not fix: off until a reconnect or a `dir` frame.
+        private var isRefused = false
+
+        func isDue(now: Int, ignoringBackoff: Bool) -> Bool {
+            !isRefused && (ignoringBackoff || nextAttemptAt <= now)
+        }
+
+        mutating func failed(isTransient: Bool, now: Int, delay: (_ attempts: Int) -> Int) {
+            attempts += 1
+            nextAttemptAt = now + delay(attempts)
+            isRefused = !isTransient
         }
     }
 
@@ -431,6 +451,7 @@ public actor SyncEngine {
             throw error
         }
         let applied = try await applyKeyring()
+        if !applied.isEmpty { publishRetry = RepairRetry() }
         // SPEC §5.5 step 4: republish our record under K'. Also repeats a publish that failed.
         await republishIfStale()
         await learnCurrentKeyringMembers(listing: listing)
@@ -634,10 +655,15 @@ public actor SyncEngine {
 
     /// Republishes our record when the Hub's copy differs from it: a publish failed after a rename,
     /// a receive rule or a new key, or an upgrade changed the `caps`. A failure is repeated with
-    /// the next refresh or outbox flush.
-    private func republishIfStale() async {
-        guard isConfigured, let kv = currentKv, state.publishedRecord != recordContent(kv: kv) else { return }
-        do { try await publishRecord() } catch { log.error("record not published") }
+    /// the next refresh or outbox flush, unless the Hub refused the record.
+    private func republishIfStale(ignoringBackoff: Bool = true) async {
+        guard isConfigured, let kv = currentKv, state.publishedRecord != recordContent(kv: kv),
+              publishRetry.isDue(now: clock(), ignoringBackoff: ignoringBackoff)
+        else { return }
+        do { try await publishRecord() } catch {
+            log.error("record not published")
+            publishRetry.failed(isTransient: Self.isTransient(error), now: clock(), delay: retryDelay)
+        }
     }
 
     private func recordContent(kv: Int) -> PublishedRecord {
@@ -661,6 +687,7 @@ public actor SyncEngine {
         try await requireHub().putRecord(sealed)
         state.recordUpdated = max(state.recordUpdated, updated)
         state.publishedRecord = content
+        publishRetry = RepairRetry()
         persist()
     }
 
@@ -751,14 +778,16 @@ public actor SyncEngine {
             return []
         }
         flushing = true
+        var ignoringBackoff = ignoringBackoff
         var outcomes = await postQueued(ignoringBackoff: ignoringBackoff)
         while flushAgain {
             flushAgain = false
+            ignoringBackoff = true
             outcomes += await postQueued(ignoringBackoff: true)
         }
         flushing = false
-        await retryPendingRekey()
-        await republishIfStale()
+        await retryPendingRekey(ignoringBackoff: ignoringBackoff)
+        await republishIfStale(ignoringBackoff: ignoringBackoff)
         return outcomes
     }
 
@@ -831,10 +860,13 @@ public actor SyncEngine {
     private func reschedule(_ msgId: String) {
         guard let i = state.outbox.firstIndex(where: { $0.envelope.msgId == msgId }) else { return }
         state.outbox[i].attempts += 1
-        let exp = min(state.outbox[i].attempts - 1, 16)
-        let delay = min(config.retryMaxMs, config.retryBaseMs << exp)
-        state.outbox[i].nextAttemptAt = clock() + Int(Double(delay) * (0.5 + 0.5 * Double.random(in: 0...1)))
+        state.outbox[i].nextAttemptAt = clock() + retryDelay(attempts: state.outbox[i].attempts)
         persist()
+    }
+
+    private func retryDelay(attempts: Int) -> Int {
+        let delay = min(config.retryMaxMs, config.retryBaseMs << min(attempts - 1, 16))
+        return Int(Double(delay) * (0.5 + 0.5 * Double.random(in: 0...1)))
     }
 
     /// Re-seals our own queued envelope without `dropping`, under the same msg_id, kv and
@@ -1081,6 +1113,7 @@ public actor SyncEngine {
         switch event {
         case .connected:
             clearInbox()  // the Hub sends everything unacknowledged again
+            allowRepairs()
             try? await refreshDirectory()
             await flushOutbox(ignoringBackoff: true)
         case .frame(.msg(let seq, let envelope)):
@@ -1088,6 +1121,7 @@ public actor SyncEngine {
                 await acknowledge(upTo: seq)
             }
         case .frame(.dir):
+            allowRepairs()
             try? await refreshDirectory()
         case .frame(.pair(let pairId, let candidate)):
             await candidateArrived(pairId: pairId, candidate: candidate)
@@ -1120,6 +1154,7 @@ public actor SyncEngine {
         let hub = try requireHub()
         rekeysRunning += 1
         revokesStarted += 1
+        rekeyRetry = RepairRetry()
         defer { rekeysRunning -= 1 }
         // Noted before the call, since its answer may be lost after the Hub deleted the device.
         state.pendingRekey.insert(id)
@@ -1150,8 +1185,10 @@ public actor SyncEngine {
 
     /// Finishes a `revoke` whose rekey failed. A device the Hub still lists was not removed after
     /// all (the user saw the error), so it keeps its key.
-    private func retryPendingRekey() async {
-        guard !state.pendingRekey.isEmpty, rekeysRunning == 0 else { return }
+    private func retryPendingRekey(ignoringBackoff: Bool) async {
+        guard !state.pendingRekey.isEmpty, rekeysRunning == 0,
+              rekeyRetry.isDue(now: clock(), ignoringBackoff: ignoringBackoff)
+        else { return }
         rekeysRunning += 1
         defer { rekeysRunning -= 1 }
         let revokesBefore = revokesStarted
@@ -1164,12 +1201,21 @@ public actor SyncEngine {
             persist()
             guard !removed.isEmpty else { return }
             try await rekey(excluding: removed)
+            rekeyRetry = RepairRetry()
             for id in removed {
                 guard let p = state.pendingRemovals.removeValue(forKey: id) else { continue }
                 persist()
                 await emit(.deviceRemoved(name: p.name, by: state.deviceName))
             }
-        } catch { log.error("rekey after a removal failed") }
+        } catch {
+            log.error("rekey after a removal failed")
+            rekeyRetry.failed(isTransient: Self.isTransient(error), now: clock(), delay: retryDelay)
+        }
+    }
+
+    private func allowRepairs() {
+        rekeyRetry = RepairRetry()
+        publishRetry = RepairRetry()
     }
 
     /// Generates K' (kv + 1), boxes it for every remaining member and `PUT /v1/keyring`. On 409
@@ -1213,6 +1259,7 @@ public actor SyncEngine {
             state.rekeyBy[newKv] = selfId
             state.pendingRekey.formIntersection(members.map(\.id))
             persistImmediately()
+            publishRetry = RepairRetry()
             await republishIfStale()
             await emit(.keyRotated(kv: newKv))
             return
@@ -1264,6 +1311,7 @@ public actor SyncEngine {
         replaceState(SyncState())
         offers = [:]
         pendingJoin = nil
+        allowRepairs()
         echo = EchoSuppressor()
         return keysRemoved
     }

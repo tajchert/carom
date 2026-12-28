@@ -8,6 +8,7 @@ import os
 @testable import CaromSync
 
 private let offline = HubError.transport(.notConnectedToInternet)
+private let forbidden = HubError.api(HubAPIError(status: 403, code: .forbidden, message: ""))
 private let serverError = HubError.api(HubAPIError(status: 503, code: .badRequest, message: ""))
 
 @Suite("Sync engine: recovery after failed Hub calls")
@@ -128,6 +129,18 @@ struct RecoveryTests {
         #expect(record.receive[MessageType.clipboardSet.rawValue] == nil)
     }
 
+    @Test("a refused record is not published again until a dir frame")
+    func refusedRecord() async throws {
+        let (hub, mac, _) = try await pairedDevices(retryBaseMs: 0)
+        await hub.fail(.putRecord, [offline, forbidden])
+        await #expect(throws: HubError.self) { try await mac.engine.rename("Studio") }
+        let before = await hub.recordPuts
+        for _ in 0..<3 { await mac.engine.flushOutbox() }
+        #expect(await hub.recordPuts == before)
+        await mac.engine.handle(.frame(.dir))
+        #expect(await hub.recordPuts == before + 1)
+    }
+
     @Test("a failed publish after a rekey keeps the refresh going and is repeated")
     func republishesUnderNewKey() async throws {
         let (hub, mac, phone) = try await pairedDevices()
@@ -166,8 +179,10 @@ struct RecoveryTests {
         #expect(await laptop.engine.currentKv == 2)
     }
 
-    private func withLaptop() async throws -> (hub: FakeHub, mac: TestDevice, phone: TestDevice, laptopId: String) {
-        let (hub, mac, phone) = try await pairedDevices()
+    private func withLaptop(retryBaseMs: Int = 50) async throws
+        -> (hub: FakeHub, mac: TestDevice, phone: TestDevice, laptopId: String)
+    {
+        let (hub, mac, phone) = try await pairedDevices(retryBaseMs: retryBaseMs)
         let laptop = await TestDevice.make("Laptop", hub: hub)
         try await pair(laptop, via: mac)
         try await phone.engine.refreshDirectory()
@@ -208,6 +223,42 @@ struct RecoveryTests {
         await mac.engine.flushOutbox()
         #expect(await mac.engine.currentKv == 2)
         #expect(await mac.recorder.events.contains(.deviceRemoved(name: "Laptop", by: "Mac")))
+    }
+
+    @Test("a refused rekey retry waits for a reconnect or a dir frame", arguments: [
+        HubSocket.Event.connected, .frame(.dir),
+    ])
+    func refusedRekeyRetry(event: HubSocket.Event) async throws {
+        let (hub, mac, _, laptopId) = try await withLaptop(retryBaseMs: 0)
+        await hub.fail(.putKeyring, [offline, forbidden])
+        await #expect(throws: HubError.self) { try await mac.engine.revoke(deviceId: laptopId) }
+        for _ in 0..<3 { await mac.engine.flushOutbox() }
+        #expect(await hub.keyringVersions().isEmpty)
+
+        await mac.engine.handle(event)
+        await mac.engine.flushOutbox()
+        #expect(await hub.keyringVersions() == [2])
+    }
+
+    @Test("a refused token is reported once, not on every flush")
+    func tokenRejectedOnce() async throws {
+        let (hub, mac, _, laptopId) = try await withLaptop(retryBaseMs: 0)
+        await hub.fail(.putKeyring, [offline])
+        await #expect(throws: HubError.self) { try await mac.engine.revoke(deviceId: laptopId) }
+        await hub.forceRemove(await mac.id)
+        for _ in 0..<3 { await mac.engine.flushOutbox() }
+        #expect(await mac.recorder.events.filter { $0 == .tokenRejected }.count == 1)
+    }
+
+    @Test("a rekey retry that failed offline backs off until the connection is back")
+    func rekeyRetryBacksOff() async throws {
+        let (hub, mac, _, laptopId) = try await withLaptop(retryBaseMs: 60_000)
+        await hub.fail(.putKeyring, [offline, offline])
+        await #expect(throws: HubError.self) { try await mac.engine.revoke(deviceId: laptopId) }
+        for _ in 0..<3 { await mac.engine.flushOutbox() }
+        #expect(await hub.keyringVersions().isEmpty)
+        await mac.engine.handle(.connected)
+        #expect(await hub.keyringVersions() == [2])
     }
 
     @Test("a revoke during the refresh of a rekey retry is not forgotten", arguments: [true, false])
