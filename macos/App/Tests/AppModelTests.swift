@@ -765,6 +765,27 @@ struct AppModelTests {
         #expect(h.model.connection == .connected)
     }
 
+    @Test func menuBarIsLiveOnlyWhileConnected() async {
+        let h = Harness()
+        await h.start()
+        #expect(h.model.menuBarState == .offline)
+        h.model.realtimeChanged(.connected)
+        #expect(h.model.menuBarState == .live)
+        h.model.realtimeChanged(.connecting)
+        #expect(h.model.menuBarState == .offline)
+        h.model.systemWillSleep()
+        #expect(h.model.menuBarState == .offline)
+        await h.model.handle(event: .tokenRejected)
+        #expect(h.model.menuBarState == .attention)
+    }
+
+    @Test func unreadableKeysNeedAttentionInTheMenuBar() async {
+        let h = Harness()
+        await h.sync.set(loadProblem: .keysUnreadable)
+        await h.start()
+        #expect(h.model.menuBarState == .attention)
+    }
+
     @Test func quittingReleasesTheHotkey() async {
         let h = Harness()
         await h.start()

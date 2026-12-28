@@ -63,6 +63,30 @@ enum ConnectionState: Equatable, Sendable {
     }
 }
 
+/// What the menu-bar icon shows.
+enum MenuBarState: Equatable, Sendable {
+    case live, paused, offline, attention
+
+    /// Template glyph asset: the mark with a solid ball (live), pause bars or a hollow ball (offline).
+    var assetName: String? {
+        switch self {
+        case .live: "MenuBarLive"
+        case .paused: "MenuBarPaused"
+        case .offline: "MenuBarOffline"
+        case .attention: nil
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .live: "Connected"
+        case .paused: "Paused"
+        case .offline: "Offline"
+        case .attention: "Needs attention"
+        }
+    }
+}
+
 enum AppWindow: String, Sendable {
     case onboarding
     case addDevice = "add-device"
@@ -248,6 +272,15 @@ final class AppModel {
     static var defaultDeviceName: String { Host.current().localizedName ?? "Mac" }
 
     // MARK: Derived state
+
+    /// Live only while the socket is connected; attention when the user has to act.
+    var menuBarState: MenuBarState {
+        if case .keysUnavailable = phase { return .attention }
+        guard phase == .ready else { return .offline }
+        if connection == .stopped { return .attention }
+        if preferences.paused { return .paused }
+        return connection == .connected ? .live : .offline
+    }
 
     var hubHost: String {
         guard let hubURL, let url = URL(string: hubURL) else { return "" }
