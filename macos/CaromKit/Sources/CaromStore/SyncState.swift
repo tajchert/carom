@@ -147,12 +147,15 @@ public struct SyncState: Sendable, Equatable, Codable {
     /// The last record the Hub accepted from us. Nil (state from an older build) republishes once.
     public var publishedRecord: PublishedRecord?
 
+    /// Devices we removed whose rekey has not landed yet: they may still hold the current key.
+    public var pendingRekey: Set<String> = []
+
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case hubURL, deviceId, deviceName, receive, recordUpdated, directory, listedIds, lastUpdated, rekeyMembers,
              rekeyBy, seen, sent, received, outbox, lastClipboardTs, lastMsgId, pendingRemovals, settings,
-             signPubCache, receiveV2Merged, publishedRecord
+             signPubCache, receiveV2Merged, publishedRecord, pendingRekey
     }
 
     /// Every field is optional on disk, so state written by an older build still loads.
@@ -179,6 +182,7 @@ public struct SyncState: Sendable, Equatable, Codable {
         signPubCache = try c.decodeIfPresent([String: CachedSigner].self, forKey: .signPubCache) ?? [:]
         receiveV2Merged = try c.decodeIfPresent(Bool.self, forKey: .receiveV2Merged) ?? false
         publishedRecord = try c.decodeIfPresent(PublishedRecord.self, forKey: .publishedRecord)
+        pendingRekey = try c.decodeIfPresent(Set<String>.self, forKey: .pendingRekey) ?? []
     }
 
     /// Drops expired seen ids and message references.

@@ -43,6 +43,8 @@ public actor SyncEngine {
     private var persistGeneration = 0
     /// Queued messages being posted right now, so overlapping flushes don't post them twice.
     private var delivering: Set<String> = []
+    /// Revokes and rekey retries in progress; a retry waits until there are none.
+    private var rekeysRunning = 0
     /// The receiver's view of `state.seen` and `state.sent`, kept between messages so each
     /// message does not copy them. Nil means rebuild from `state`.
     private var receiveLookups: ReceiveLookups?
@@ -722,7 +724,7 @@ public actor SyncEngine {
         return (msgId, await deliver(msgId: msgId))
     }
 
-    /// Retries queued messages that are due, and a record publish that failed. Call on reconnect, on a timer, and after wake.
+    /// Retries queued messages that are due, and a rekey or record publish that failed. Call on reconnect, on a timer, and after wake.
     @discardableResult
     public func flushOutbox() async -> [SendOutcome] {
         await flushOutbox(ignoringBackoff: false)
@@ -740,6 +742,7 @@ public actor SyncEngine {
             outcomes.append(outcome)
             if outcome == .queued { break }  // still offline: keep the order, try later
         }
+        await retryPendingRekey()
         await republishIfStale()
         return outcomes
     }
@@ -980,25 +983,71 @@ public actor SyncEngine {
     // MARK: - Revocation
 
     /// Revokes any device (SPEC §5.4), then rekeys so it cannot read future messages (§5.5) and
-    /// republishes our record. Revoking this device wipes it.
+    /// republishes our record. Revoking this device wipes it. When this throws part way, calling
+    /// it again finishes the job; a missing rekey is also retried by `flushOutbox` and on reconnect.
     public func revoke(deviceId id: String) async throws {
         guard let selfId = state.deviceId else { throw SyncError.notConfigured }
         if id == selfId || id == "self" {
             // SPEC §5.4: a device leaving on its own first rekeys without itself, so it cannot
             // read what the others send next, and only then deletes itself.
-            try await rekey(excluding: [selfId])
-            try await requireHub().revoke(deviceId: "self")
+            do {
+                try await rekey(excluding: [selfId])
+                try await requireHub().revoke(deviceId: "self")
+            } catch let error as HubError where error.status == 401 {
+                // Already deleted: the answer to an earlier try was lost.
+            }
             await handleRevoked()
             return
         }
-        try await requireHub().revoke(deviceId: id)
+        let hub = try requireHub()
+        rekeysRunning += 1
+        defer { rekeysRunning -= 1 }
+        // Noted before the call, since its answer may be lost after the Hub deleted the device.
+        state.pendingRekey.insert(id)
+        persistImmediately()
+        do { try await hub.revoke(deviceId: id) } catch {
+            // 404: already gone, by an earlier try or another device. The rekey is still due.
+            if error.status != 404 {
+                if error.apiError != nil, !error.isRetryable {
+                    state.pendingRekey.remove(id)
+                    persist()
+                }
+                throw error
+            }
+        }
         let name = state.directory[id]?.record.name ?? state.pendingRemovals[id]?.name ?? DeviceID.fingerprint(id)
         state.directory[id] = nil
+        state.pendingRekey.insert(id)
+        persistImmediately()
+        do { try await rekey(excluding: [id]) } catch {
+            await emit(.directoryChanged)
+            throw error
+        }
         state.pendingRemovals[id] = nil
         persist()
-        try await rekey(excluding: [id])
         await emit(.deviceRemoved(name: name, by: state.deviceName))
         try? await refreshDirectory()
+    }
+
+    /// Finishes a `revoke` whose rekey failed. A device the Hub still lists was not removed after
+    /// all (the user saw the error), so it keeps its key.
+    private func retryPendingRekey() async {
+        guard !state.pendingRekey.isEmpty, rekeysRunning == 0 else { return }
+        rekeysRunning += 1
+        defer { rekeysRunning -= 1 }
+        do {
+            try await refreshDirectoryAnew()
+            let removed = state.pendingRekey.subtracting(state.listedIds)
+            state.pendingRekey = removed
+            persist()
+            guard !removed.isEmpty else { return }
+            try await rekey(excluding: removed)
+            for id in removed {
+                guard let p = state.pendingRemovals.removeValue(forKey: id) else { continue }
+                persist()
+                await emit(.deviceRemoved(name: p.name, by: state.deviceName))
+            }
+        } catch { log.error("rekey after a removal failed") }
     }
 
     /// Generates K' (kv + 1), boxes it for every remaining member and `PUT /v1/keyring`. On 409
@@ -1026,7 +1075,10 @@ public actor SyncEngine {
             do {
                 try await hub.putKeyring(version)
             } catch {
-                if error.status == 409 { continue }
+                if error.status == 409 {
+                    if leaving, try await hasLeftKeyring(since: current.kv) { return }
+                    continue
+                }
                 throw error
             }
             // A leaving device does not keep K'; it deletes itself next.
@@ -1037,12 +1089,23 @@ public actor SyncEngine {
             secrets = updated
             state.rekeyMembers[newKv] = DeviceID.sorted(members.map(\.id))
             state.rekeyBy[newKv] = selfId
+            state.pendingRekey.formIntersection(members.map(\.id))
             persistImmediately()
-            try await publishRecord()
+            await republishIfStale()
             await emit(.keyRotated(kv: newKv))
             return
         }
         throw SyncError.rekeyFailed
+    }
+
+    /// Whether an earlier try to leave already wrote a keyring version without this device.
+    private func hasLeftKeyring(since kv: Int) async throws -> Bool {
+        let versions = try await requireHub().keyring(have: kv)
+        guard let identity = secrets?.identity else { throw SyncError.notConfigured }
+        return versions.compactMap(KeyringVersion.init(json:)).contains {
+            $0.by == identity.deviceId && $0.boxes[identity.deviceId] == nil
+                && Rekey.verifySignature($0, bySignPub: identity.signPub)
+        }
     }
 
     /// This device was revoked (a `revoked` frame, close code 4001, or our own revoke): wipe

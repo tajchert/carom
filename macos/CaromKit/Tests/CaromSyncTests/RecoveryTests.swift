@@ -121,6 +121,76 @@ struct RecoveryTests {
         try await laptop.engine.refreshDirectory()
         #expect(await laptop.engine.currentKv == 2)
     }
+
+    private func withLaptop() async throws -> (hub: FakeHub, mac: TestDevice, phone: TestDevice, laptopId: String) {
+        let (hub, mac, phone) = try await pairedDevices()
+        let laptop = await TestDevice.make("Laptop", hub: hub)
+        try await pair(laptop, via: mac)
+        try await phone.engine.refreshDirectory()
+        return (hub, mac, phone, await laptop.id)
+    }
+
+    @Test("a removal whose rekey failed is finished later, also after a restart")
+    func retriesRekeyAfterRevoke() async throws {
+        let (hub, mac, _, laptopId) = try await withLaptop()
+        await hub.fail(.putKeyring, [offline])
+        await #expect(throws: HubError.self) { try await mac.engine.revoke(deviceId: laptopId) }
+        #expect(await hub.keyringVersions().isEmpty)
+
+        let restarted = SyncEngine(configuration: SyncConfiguration(deviceName: "Mac"), secrets: mac.secrets,
+                                   state: mac.state, hub: hub.factory)
+        #expect(try await restarted.load())
+        await restarted.handle(.connected)
+        #expect(await hub.keyringVersions() == [2])
+        #expect(await restarted.currentKv == 2)
+        await restarted.flushOutbox()
+        #expect(await hub.keyringVersions() == [2])
+    }
+
+    @Test("removing the same device again after a failed rekey works")
+    func revokeAgain() async throws {
+        let (hub, mac, _, laptopId) = try await withLaptop()
+        await hub.fail(.putKeyring, [offline])
+        await #expect(throws: HubError.self) { try await mac.engine.revoke(deviceId: laptopId) }
+        try await mac.engine.revoke(deviceId: laptopId)
+        #expect(await mac.engine.currentKv == 2)
+    }
+
+    @Test("a revoke whose answer was lost is followed by the rekey")
+    func revokeAnswerLost() async throws {
+        let (hub, mac, _, laptopId) = try await withLaptop()
+        await hub.fail(.revoke, [offline], afterEffect: true)
+        await #expect(throws: HubError.self) { try await mac.engine.revoke(deviceId: laptopId) }
+        await mac.engine.flushOutbox()
+        #expect(await mac.engine.currentKv == 2)
+        #expect(await mac.recorder.events.contains(.deviceRemoved(name: "Laptop", by: "Mac")))
+    }
+
+    @Test("a revoke that never reached the Hub does not cut the device off")
+    func revokeNotApplied() async throws {
+        let (hub, mac, _, laptopId) = try await withLaptop()
+        await hub.fail(.revoke, [offline])
+        await #expect(throws: HubError.self) { try await mac.engine.revoke(deviceId: laptopId) }
+        await mac.engine.flushOutbox()
+        #expect(await mac.engine.currentKv == 1)
+        #expect(await mac.engine.directory.count == 2)
+    }
+
+    @Test("removing this device can be repeated after any step failed", arguments: [
+        (FakeHub.Route.putKeyring, true), (.revoke, false), (.revoke, true),
+    ])
+    func leaveAgain(route: FakeHub.Route, afterEffect: Bool) async throws {
+        let (hub, mac, phone) = try await pairedDevices()
+        let macId = await mac.id
+        await hub.fail(route, [offline], afterEffect: afterEffect)
+        await #expect(throws: HubError.self) { try await mac.engine.revoke(deviceId: macId) }
+        #expect(await mac.engine.isConfigured)
+
+        try await mac.engine.revoke(deviceId: macId)
+        #expect(await !mac.engine.isConfigured)
+        #expect(await hub.activeIds() == [await phone.id])
+        #expect(await hub.keyringVersions() == [2])
+    }
 }
 
 /// A connection whose first pong arrives only after `open()`.
