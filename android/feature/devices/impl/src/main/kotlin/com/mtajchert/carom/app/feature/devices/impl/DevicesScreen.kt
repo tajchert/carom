@@ -7,7 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.material3.HorizontalDivider
 import com.mtajchert.carom.app.core.designsystem.component.CaromSectionLabel
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Snackbar
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -49,6 +51,8 @@ import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Terminal
 import com.mtajchert.carom.app.core.designsystem.component.CaromGroup
 import com.mtajchert.carom.app.core.designsystem.component.CaromIconTile
+import com.mtajchert.carom.app.core.designsystem.component.CaromLoadingIndicator
+import com.mtajchert.carom.app.core.designsystem.component.CaromSmallLoadingIndicator
 import com.mtajchert.carom.app.core.designsystem.component.CaromStateChip
 import com.mtajchert.carom.app.core.domain.ReceiveMatrix
 import com.mtajchert.carom.app.core.domain.RenameThisDeviceUseCase
@@ -94,25 +98,34 @@ fun DevicesContent(
 
     // The message gets its own space under the screen, so it never covers a control.
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        CaromSimpleScreen(
-            title = stringResource(R.string.feature_devices_title),
-            onBack = actions.onBack,
-            modifier = Modifier.weight(1f),
-        ) {
+        Box(Modifier.weight(1f)) {
+            CaromSimpleScreen(
+                title = stringResource(R.string.feature_devices_title),
+                onBack = actions.onBack,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (state.loading && state.devices.isEmpty()) {
+                CaromLoadingIndicator(Modifier.padding(32.dp))
+            }
             if (!state.loading && state.devices.isEmpty()) {
-                Text(stringResource(R.string.feature_devices_empty), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(R.string.feature_devices_empty), style = MaterialTheme.typography.bodyLarge)
+                }
+                state.devices.forEach { device ->
+                    DeviceRow(
+                        device = device,
+                        now = now,
+                        enabled = !state.busy,
+                        onRename = { renaming = true },
+                        onRemove = { removingId = device.id },
+                    )
+                }
+                if (state.devices.any { it.isSelf }) {
+                    ReceiveMatrixSection(state.matrix, enabled = !state.busy, onSetReceive = actions.onSetReceive)
+                }
             }
-            state.devices.forEach { device ->
-                DeviceRow(
-                    device = device,
-                    now = now,
-                    enabled = !state.busy,
-                    onRename = { renaming = true },
-                    onRemove = { removingId = device.id },
-                )
-            }
-            if (state.devices.any { it.isSelf }) {
-                ReceiveMatrixSection(state.matrix, enabled = !state.busy, onSetReceive = actions.onSetReceive)
+            // Where a top bar action sits, so it shows however far the list is scrolled.
+            if (state.busy) {
+                CaromSmallLoadingIndicator(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 20.dp, end = 16.dp))
             }
         }
         state.message?.let { message ->
