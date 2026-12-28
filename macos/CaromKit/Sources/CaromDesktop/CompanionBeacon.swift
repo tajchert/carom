@@ -29,14 +29,18 @@ public final class CompanionBeacon: NSObject {
     public private(set) var state: State = .idle
 
     @ObservationIgnored private var manager: (any BeaconRadio)?
+    /// Ends the window. Runs from the first advertisement on, also through Bluetooth resets.
     @ObservationIgnored private var timeout: Task<Void, Never>?
+    @ObservationIgnored private var deadline: Date?
+    @ObservationIgnored private let window: Duration
     @ObservationIgnored private let makeRadio: @MainActor (CompanionBeacon) -> any BeaconRadio
 
     override public convenience init() {
         self.init { CBPeripheralManager(delegate: $0, queue: .main) }
     }
 
-    init(makeRadio: @escaping @MainActor (CompanionBeacon) -> any BeaconRadio) {
+    init(window: Duration = CompanionBeacon.duration, makeRadio: @escaping @MainActor (CompanionBeacon) -> any BeaconRadio) {
+        self.window = window
         self.makeRadio = makeRadio
         super.init()
     }
@@ -54,6 +58,7 @@ public final class CompanionBeacon: NSObject {
     private func finish(_ next: State) {
         timeout?.cancel()
         timeout = nil
+        deadline = nil
         manager?.stopAdvertising()
         manager?.delegate = nil
         manager = nil
@@ -73,10 +78,9 @@ public final class CompanionBeacon: NSObject {
         case .unauthorized: finish(.unauthorized)
         case .unsupported: finish(.unsupported)
         case .resetting:
-            // A reset stops advertising; the next `.poweredOn` starts it again.
+            // A reset stops advertising; the next `.poweredOn` starts it again for the
+            // rest of the window.
             guard case .advertising = state else { return }
-            timeout?.cancel()
-            timeout = nil
             state = .starting
         case .unknown: break
         @unknown default: break
@@ -89,9 +93,15 @@ public final class CompanionBeacon: NSObject {
             finish(.failed)
             return
         }
-        state = .advertising(until: Date().addingTimeInterval(Self.duration.seconds))
-        timeout = Task { [weak self] in
-            try? await Task.sleep(for: Self.duration)
+        if let deadline {
+            state = .advertising(until: deadline)
+            return
+        }
+        let until = Date().addingTimeInterval(window.seconds)
+        deadline = until
+        state = .advertising(until: until)
+        timeout = Task { [weak self, window] in
+            try? await Task.sleep(for: window)
             guard !Task.isCancelled else { return }
             self?.stop()
         }

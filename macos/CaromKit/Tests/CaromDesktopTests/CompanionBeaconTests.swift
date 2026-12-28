@@ -19,6 +19,7 @@ private final class FakeRadio: BeaconRadio {
         beacon.start()
         beacon.stateChanged(.poweredOn)
         beacon.advertisingStarted(failed: false)
+        let first = beacon.state
 
         beacon.stateChanged(.resetting)
         #expect(beacon.state == .starting)
@@ -29,5 +30,18 @@ private final class FakeRadio: BeaconRadio {
             Issue.record("\(beacon.state)")
             return
         }
+        #expect(beacon.state == first)  // the same deadline
+    }
+
+    @Test func stopsAtTheDeadlineWhenBluetoothDoesNotComeBack() async throws {
+        let beacon = CompanionBeacon(window: .milliseconds(50)) { _ in FakeRadio() }
+        defer { beacon.stop() }
+        beacon.start()
+        beacon.stateChanged(.poweredOn)
+        beacon.advertisingStarted(failed: false)
+        beacon.stateChanged(.resetting)
+        #expect(beacon.state == .starting)
+        for _ in 0..<200 where beacon.state != .idle { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(beacon.state == .idle)
     }
 }
