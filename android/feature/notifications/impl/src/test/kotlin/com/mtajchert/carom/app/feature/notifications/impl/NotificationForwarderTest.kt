@@ -763,7 +763,7 @@ class NotificationForwarderTest {
 
         // The listener reconnected after a reboot: "old" was forwarded before, the rest is new.
         val reads = mutableListOf<String>()
-        fun active(n: NotificationSnapshot) = NotificationForwarder.Active(n.key) { reads += n.key; n }
+        fun active(n: NotificationSnapshot) = NotificationForwarder.Active(n.key, n.postedAt) { reads += n.key; n }
         forwarder().catchUp {
             listOf(
                 active(snapshot(key = "old", text = "changed")),
@@ -797,7 +797,7 @@ class NotificationForwarderTest {
 
         prefs.setForwardingPaused(false)
         forwarder().catchUp {
-            listOf("paused", "later", "missed").map { key -> NotificationForwarder.Active(key) { snapshot(key = key) } }
+            listOf("paused", "later", "missed").map { key -> NotificationForwarder.Active(key, 1) { snapshot(key = key) } }
         }
         runCurrent()
         assertEquals(listOf("later", "missed"), fake.sent.map { it.body["key"]!!.jsonPrimitive.content })
@@ -811,26 +811,38 @@ class NotificationForwarderTest {
         runCurrent()
 
         locked = true
-        forwarder().catchUp { listOf(NotificationForwarder.Active("k1") { snapshot() }) }
+        forwarder().catchUp { listOf(NotificationForwarder.Active("k1", 1) { snapshot() }) }
         runCurrent()
         assertTrue(fake.sent.isEmpty())
     }
 
     @Test
+    fun `a key reused while unbound is caught up as a new notification`() = runTest {
+        prefs.setForwardingPaused(true)
+        forwarder().onPosted("k1") { snapshot() }
+        runCurrent()
+        prefs.setForwardingPaused(false)
+
+        forwarder().catchUp { listOf(NotificationForwarder.Active("k1", 2) { snapshot(text = "next").copy(postedAt = 2) }) }
+        runCurrent()
+        assertEquals("next", postedText(0))
+    }
+
+    @Test
     fun `catch up forwards what was posted while unbound although the phone is unlocked by now`() = runTest {
         prefs.setForwardOnlyWhenLocked(true)
-        forwarder().catchUp { listOf(NotificationForwarder.Active("k1") { snapshot() }) }
+        forwarder().catchUp { listOf(NotificationForwarder.Active("k1", 1) { snapshot() }) }
         runCurrent()
         assertEquals("hello", postedText(0))
     }
 
     @Test
     fun `reconcile forgets filtered keys that are no longer showing`() = runTest {
-        filteredKeys.add("gone")
-        filteredKeys.add("showing")
+        filteredKeys.add("gone", 1)
+        filteredKeys.add("showing", 1)
         forwarder().reconcile { setOf("showing") }
         runCurrent()
-        assertEquals(setOf("showing"), filteredKeys.all())
+        assertEquals(setOf("showing"), filteredKeys.all().keys)
     }
 
     @Test
@@ -838,8 +850,8 @@ class NotificationForwarderTest {
         val f = forwarder()
         f.catchUp {
             listOf(
-                NotificationForwarder.Active("gone") { delay(100); snapshot(key = "gone") },
-                NotificationForwarder.Active("k1") { delay(100); snapshot(text = "stale") },
+                NotificationForwarder.Active("gone", 1) { delay(100); snapshot(key = "gone") },
+                NotificationForwarder.Active("k1", 1) { delay(100); snapshot(text = "stale") },
             )
         }
         runCurrent()
@@ -858,8 +870,8 @@ class NotificationForwarderTest {
         f.catchUp { null }
         f.catchUp {
             listOf(
-                NotificationForwarder.Active("bad") { throw IllegalStateException("bad extras") },
-                NotificationForwarder.Active("k1") { snapshot() },
+                NotificationForwarder.Active("bad", 1) { throw IllegalStateException("bad extras") },
+                NotificationForwarder.Active("k1", 1) { snapshot() },
             )
         }
         runCurrent()

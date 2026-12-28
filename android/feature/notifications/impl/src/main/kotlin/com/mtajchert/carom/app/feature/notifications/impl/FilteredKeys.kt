@@ -11,7 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
-import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.IOException
@@ -21,17 +22,19 @@ import javax.inject.Singleton
 /**
  * Keys whose latest state the listener saw and did not forward (paused, an app turned off, unlocked
  * with "only when locked"). Kept across process restarts, so the catch-up after a reconnect does
- * not send what the user chose not to forward. Only keys are stored, never content.
+ * not send what the user chose not to forward. Only keys and post times are stored, never content.
+ * Apps reuse keys, so the post time tells a skipped notification from a later one under its key.
  */
 interface FilteredKeys {
-    suspend fun add(key: String)
+    suspend fun add(key: String, postedAt: Long)
 
     suspend fun remove(key: String)
 
     /** Forgets every key not in [active]: what is gone from the shade cannot be caught up. */
     suspend fun retain(active: Set<String>)
 
-    suspend fun all(): Set<String>
+    /** Post time of the skipped notification, by key. */
+    suspend fun all(): Map<String, Long>
 
     suspend fun clear()
 }
@@ -44,7 +47,7 @@ private val Context.filteredKeysDataStore by preferencesDataStore(
 )
 
 /**
- * Newest [MAX] keys, oldest first, as one JSON list. It sits on the forwarding path, so a storage
+ * Newest [MAX] keys, oldest first, as one JSON object of key to post time. It sits on the forwarding path, so a storage
  * failure is logged and reads as empty instead of stopping what would be sent.
  */
 @Singleton
@@ -54,23 +57,25 @@ class DataStoreFilteredKeys internal constructor(
 ) : FilteredKeys {
     @Inject constructor(@ApplicationContext context: Context) : this(context.filteredKeysDataStore)
 
-    override suspend fun add(key: String) = update { if (key in it) it else (it + key).takeLast(MAX) }
+    override suspend fun add(key: String, postedAt: Long) = update {
+        if (it[key] == postedAt) it else (it - key + (key to postedAt)).entries.toList().takeLast(MAX).associate { e -> e.toPair() }
+    }
 
     override suspend fun remove(key: String) = update { it - key }
 
-    override suspend fun retain(active: Set<String>) = update { keys -> keys.filter { it in active } }
+    override suspend fun retain(active: Set<String>) = update { keys -> keys.filterKeys { it in active } }
 
-    override suspend fun all(): Set<String> = try {
-        decode(store.data.first()).toSet()
+    override suspend fun all(): Map<String, Long> = try {
+        decode(store.data.first())
     } catch (e: IOException) {
         failed(e)
-        emptySet()
+        emptyMap()
     }
 
-    override suspend fun clear() = update { emptyList() }
+    override suspend fun clear() = update { emptyMap() }
 
-    /** An unchanged list writes nothing. */
-    private suspend fun update(change: (List<String>) -> List<String>) {
+    /** An unchanged map writes nothing. */
+    private suspend fun update(change: (Map<String, Long>) -> Map<String, Long>) {
         try {
             store.edit { prefs ->
                 val old = decode(prefs)
@@ -84,12 +89,15 @@ class DataStoreFilteredKeys internal constructor(
 
     private fun failed(e: IOException) = log("filtered_keys_failed ${e.javaClass.simpleName}")
 
-    private fun decode(prefs: Preferences): List<String> =
+    private fun decode(prefs: Preferences): Map<String, Long> = try {
         prefs[KEYS]?.let { Json.decodeFromString(SERIALIZER, it) }.orEmpty()
+    } catch (_: SerializationException) {
+        emptyMap()
+    }
 
     private companion object {
         const val MAX = 500
         val KEYS = stringPreferencesKey("keys")
-        val SERIALIZER = ListSerializer(String.serializer())
+        val SERIALIZER = MapSerializer(String.serializer(), Long.serializer())
     }
 }

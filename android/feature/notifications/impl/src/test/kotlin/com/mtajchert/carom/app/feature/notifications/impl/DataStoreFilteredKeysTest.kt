@@ -36,14 +36,14 @@ class DataStoreFilteredKeysTest {
     fun `keys outlive the process until removed`() {
         val file = File(tmp.root, "filtered.preferences_pb")
         process(file) {
-            it.add("a")
-            it.add("b|\nc")
-            it.add("d")
+            it.add("a", 1)
+            it.add("b|\nc", 2)
+            it.add("d", 3)
             it.remove("d")
         }
-        assertEquals(setOf("a", "b|\nc"), process(file) { it.all() })
+        assertEquals(mapOf("a" to 1L, "b|\nc" to 2L), process(file) { it.all() })
         process(file) { it.retain(setOf("a")) }
-        assertEquals(setOf("a"), process(file) { it.all() })
+        assertEquals(mapOf("a" to 1L), process(file) { it.all() })
     }
 
     @Test
@@ -57,12 +57,12 @@ class DataStoreFilteredKeysTest {
         val logged = mutableListOf<String>()
         val keys = DataStoreFilteredKeys(broken) { logged += it }
 
-        keys.add("a")
+        keys.add("a", 1)
         keys.remove("a")
         keys.retain(emptySet())
         keys.clear()
 
-        assertEquals(emptySet<String>(), keys.all())
+        assertEquals(emptyMap<String, Long>(), keys.all())
         assertEquals(5, logged.size)
     }
 
@@ -73,8 +73,8 @@ class DataStoreFilteredKeysTest {
         try {
             val store = PreferenceDataStoreFactory.create(corruptionHandler = filteredKeysCorruption, scope = scope) { file }
             val keys = DataStoreFilteredKeys(store) { throw AssertionError(it) }
-            keys.add("a")
-            assertEquals(setOf("a"), keys.all())
+            keys.add("a", 1)
+            assertEquals(mapOf("a" to 1L), keys.all())
         } finally {
             scope.coroutineContext.job.cancelAndJoin()
         }
@@ -84,8 +84,8 @@ class DataStoreFilteredKeysTest {
     fun `only the newest 500 keys are kept`() {
         val file = File(tmp.root, "filtered.preferences_pb")
         val kept = process(file) { keys ->
-            repeat(501) { keys.add("k$it") }
-            keys.all()
+            repeat(501) { keys.add("k$it", 1) }
+            keys.all().keys
         }
         assertEquals((1..500).map { "k$it" }.toSet(), kept)
     }

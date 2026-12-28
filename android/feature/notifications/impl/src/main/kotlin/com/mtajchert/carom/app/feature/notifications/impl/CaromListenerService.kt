@@ -122,7 +122,7 @@ class CaromListenerService : NotificationListenerService() {
                 activeNotifications.orEmpty()
                     .filter { it.packageName != packageName }
                     .sortedBy { it.postTime }
-                    .map { sbn -> NotificationForwarder.Active(sbn.key) { read(sbn, ranking) } }
+                    .map { sbn -> NotificationForwarder.Active(sbn.key, sbn.postTime) { read(sbn, ranking) } }
             } catch (_: SecurityException) {
                 null // access was revoked
             } catch (_: RuntimeException) {

@@ -104,7 +104,7 @@ class NotificationForwarder(
     }
 
     /** A notification that is showing when the listener connects; [read] runs on its key's worker. */
-    class Active(val key: String, val read: suspend () -> NotificationSnapshot?)
+    class Active(val key: String, val postedAt: Long, val read: suspend () -> NotificationSnapshot?)
 
     private val events = Channel<Event>(Channel.UNLIMITED)
 
@@ -170,8 +170,10 @@ class NotificationForwarder(
 
     private suspend fun caughtUp(active: () -> List<Active>?) {
         val list = active() ?: return
-        val known = forwarded.all() + filtered.all()
-        for (a in list.filter { it.key !in known }.takeLast(RESYNC_MAX)) submit(a.key, Work.Post(a.read, catchUp = true))
+        val sent = forwarded.all()
+        val skipped = filtered.all()
+        val missed = list.filter { it.key !in sent && skipped[it.key] != it.postedAt }
+        for (a in missed.takeLast(RESYNC_MAX)) submit(a.key, Work.Post(a.read, catchUp = true))
     }
 
     /** Runs on [key]'s worker; a newer state or a removal waiting for the key supersedes the copy. */
@@ -269,7 +271,7 @@ class NotificationForwarder(
                 Pending(n, a.label, a.hide)
             }
             is Admission.Skipped -> {
-                filtered.add(key)
+                filtered.add(key, n.postedAt)
                 // A key the Mac may show turned into one that is not forwarded (an answered call is now a
                 // call in progress): withdraw it; a newer state still waiting was already dropped. Only for
                 // ongoing, so pausing or unlocking the phone does not clear what the Mac already shows.
