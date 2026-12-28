@@ -1,5 +1,8 @@
 package com.mtajchert.carom.app.feature.devices.impl
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -92,5 +95,14 @@ class DevicesScreenTest {
     fun matrixStartsUnchecked() {
         show(state.copy(matrix = state.matrix.copy(allowed = emptyMap())))
         composeRule.onNodeWithText("From Mac").performScrollTo().assertIsOff()
+    }
+
+    @Test
+    fun aFailureIsShownWhereverTheScreenIsScrolled() {
+        var current by mutableStateOf(state)
+        composeRule.setContent { CaromTheme { DevicesContent(state = current, actions = DevicesActions()) } }
+        composeRule.onNodeWithText("From Mac").performScrollTo()
+        current = state.copy(message = DevicesMessage.REMOVE_FAILED)
+        composeRule.onNodeWithText("Could not reach your Hub", substring = true).assertIsDisplayed()
     }
 }

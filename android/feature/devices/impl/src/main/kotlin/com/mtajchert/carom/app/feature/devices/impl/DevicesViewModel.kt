@@ -20,9 +20,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 import javax.inject.Inject
 
-/** A short result line shown at the top of the screen. */
+/** A short result line shown at the bottom of the screen. */
 enum class DevicesMessage {
     REMOVED,
     REMOVED_REKEY_PENDING,
@@ -32,6 +33,7 @@ enum class DevicesMessage {
     NAME_EMPTY,
     NAME_TOO_LONG,
     RULE_SAVED_OFFLINE,
+    FAILED,
 }
 
 @Immutable
@@ -101,6 +103,9 @@ class DevicesViewModel @Inject constructor(
         viewModelScope.launch {
             val result = try {
                 block()
+            } catch (_: IOException) {
+                // The Keystore can be unreadable for a moment (VaultUnavailableException).
+                Transient(message = DevicesMessage.FAILED)
             } finally {
                 transient.update { it.copy(busy = false) }
             }

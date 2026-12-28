@@ -35,6 +35,8 @@
     <string name="feature_devices_name_too_long">Use a shorter name.</string>
     <string name="feature_devices_rule_offline">Saved on this phone. Your other devices follow it when your Hub can be reached.</string>
 
+    <string name="feature_devices_failed">That did not work. Try again in a moment.</string>
+
     <string name="feature_devices_receive_title">Receive on this device</string>
     <string name="feature_devices_receive_body">Choose which devices may send each kind of item here.</string>
     <string name="feature_devices_receive_empty">Pair another device to choose what it may send here.</string>

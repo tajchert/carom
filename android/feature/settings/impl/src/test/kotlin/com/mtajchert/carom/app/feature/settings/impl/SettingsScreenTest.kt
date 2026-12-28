@@ -135,6 +135,15 @@ class SettingsScreenTest {
         assertTrue(composeRule.onAllNodesWithTextCount("15 min") == 0)
     }
 
+    @Test
+    fun aFailureIsShownWhereverTheScreenIsScrolled() {
+        var state by mutableStateOf(paired)
+        composeRule.setContent { CaromTheme { SettingsContent(state = state, actions = SettingsActions()) } }
+        composeRule.onNodeWithText("Leave hub").performScrollTo()
+        state = paired.copy(message = SettingsMessage.LEAVE_FAILED, canForgetHub = true)
+        composeRule.onNodeWithText("Could not reach your Hub", substring = true).assertIsDisplayed()
+    }
+
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(text: String): Int =
         onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().size
 }

@@ -1,10 +1,18 @@
 package com.mtajchert.carom.app.feature.devices.impl
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.material3.HorizontalDivider
 import com.mtajchert.carom.app.core.designsystem.component.CaromSectionLabel
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Snackbar
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,7 +46,6 @@ import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.LaptopMac
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Terminal
-import com.mtajchert.carom.app.core.designsystem.component.CaromCard
 import com.mtajchert.carom.app.core.designsystem.component.CaromGroup
 import com.mtajchert.carom.app.core.designsystem.component.CaromIconTile
 import com.mtajchert.carom.app.core.designsystem.component.CaromStateChip
@@ -84,24 +91,31 @@ fun DevicesContent(
     var renaming by rememberSaveable { mutableStateOf(false) }
     var removingId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    CaromSimpleScreen(title = stringResource(R.string.feature_devices_title), onBack = actions.onBack, modifier = modifier) {
+    // The message gets its own space under the screen, so it never covers a control.
+    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        CaromSimpleScreen(
+            title = stringResource(R.string.feature_devices_title),
+            onBack = actions.onBack,
+            modifier = Modifier.weight(1f),
+        ) {
+            if (!state.loading && state.devices.isEmpty()) {
+                Text(stringResource(R.string.feature_devices_empty), style = MaterialTheme.typography.bodyLarge)
+            }
+            state.devices.forEach { device ->
+                DeviceRow(
+                    device = device,
+                    now = now,
+                    enabled = !state.busy,
+                    onRename = { renaming = true },
+                    onRemove = { removingId = device.id },
+                )
+            }
+            if (state.devices.any { it.isSelf }) {
+                ReceiveMatrixSection(state.matrix, enabled = !state.busy, onSetReceive = actions.onSetReceive)
+            }
+        }
         state.message?.let { message ->
-            MessageCard(stringResource(message.text()), onDismiss = actions.onMessageShown)
-        }
-        if (!state.loading && state.devices.isEmpty()) {
-            Text(stringResource(R.string.feature_devices_empty), style = MaterialTheme.typography.bodyLarge)
-        }
-        state.devices.forEach { device ->
-            DeviceRow(
-                device = device,
-                now = now,
-                enabled = !state.busy,
-                onRename = { renaming = true },
-                onRemove = { removingId = device.id },
-            )
-        }
-        if (state.devices.any { it.isSelf }) {
-            ReceiveMatrixSection(state.matrix, enabled = !state.busy, onSetReceive = actions.onSetReceive)
+            MessageSnackbar(stringResource(message.text()), actions.onMessageShown, Modifier.align(Alignment.CenterHorizontally))
         }
     }
 
@@ -137,16 +151,24 @@ private fun DevicesMessage.text(): Int = when (this) {
     DevicesMessage.NAME_EMPTY -> R.string.feature_devices_name_empty
     DevicesMessage.NAME_TOO_LONG -> R.string.feature_devices_name_too_long
     DevicesMessage.RULE_SAVED_OFFLINE -> R.string.feature_devices_rule_offline
+    DevicesMessage.FAILED -> R.string.feature_devices_failed
 }
 
+/** Stays at the bottom of the screen, wherever it is scrolled, until dismissed. */
 @Composable
-private fun MessageCard(text: String, onDismiss: () -> Unit) {
-    CaromCard(modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.feature_devices_ok)) }
-        }
-    }
+private fun MessageSnackbar(text: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Snackbar(
+        modifier = modifier
+            .navigationBarsPadding()
+            .padding(16.dp)
+            .widthIn(max = 600.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        action = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.feature_devices_ok), color = MaterialTheme.colorScheme.inversePrimary)
+            }
+        },
+    ) { Text(text) }
 }
 
 @Composable

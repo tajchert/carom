@@ -1,5 +1,7 @@
 package com.mtajchert.carom.app.feature.settings.impl
 
+import com.mtajchert.carom.app.core.data.sync.CaromSync
+import java.io.IOException
 import android.content.Context
 import android.content.Intent
 import com.mtajchert.carom.app.core.data.sync.LocalDeviceProfile
@@ -47,6 +49,11 @@ class SettingsViewModelTest {
         override fun adbCommand() = ""
     }
 
+    private var revokeError: IOException? = null
+    private val revoking = object : CaromSync by sync {
+        override suspend fun revoke(deviceId: String): RevokeResult = revokeError?.let { throw it } ?: sync.revoke(deviceId)
+    }
+
     // Built lazily, after MainDispatcherRule has installed the test Main dispatcher.
     private val viewModel by lazy {
         SettingsViewModel(
@@ -54,7 +61,7 @@ class SettingsViewModelTest {
             session,
             profile,
             RenameThisDeviceUseCase(prefs, sync),
-            RemoveDeviceUseCase(sync),
+            RemoveDeviceUseCase(revoking),
             SetActionsFromMacUseCase(prefs, sync),
             codeForwarding,
             sync,
@@ -138,5 +145,14 @@ class SettingsViewModelTest {
         codesState = CodeForwardingState.ENABLED
         viewModel.refreshCodeForwarding()
         assertEquals(CodeForwardingState.ENABLED, viewModel.uiState.value.codeForwarding)
+    }
+
+    @Test
+    fun `an unreadable vault is reported instead of crashing`() = runTest {
+        revokeError = IOException("vault temporarily unavailable")
+        collectState()
+        viewModel.leaveHub()
+        assertEquals(SettingsMessage.FAILED, viewModel.uiState.value.message)
+        assertFalse(viewModel.uiState.value.busy)
     }
 }

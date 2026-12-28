@@ -28,10 +28,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Named
 
-enum class SettingsMessage { RENAMED_OFFLINE, NAME_EMPTY, NAME_TOO_LONG, LEAVE_FAILED }
+enum class SettingsMessage { RENAMED_OFFLINE, NAME_EMPTY, NAME_TOO_LONG, LEAVE_FAILED, FAILED }
 
 @Immutable
 data class SettingsUiState(
@@ -164,6 +165,9 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val result = try {
                 block()
+            } catch (_: IOException) {
+                // The Keystore can be unreadable for a moment (VaultUnavailableException).
+                Transient(message = SettingsMessage.FAILED)
             } finally {
                 transient.update { it.copy(busy = false) }
             }

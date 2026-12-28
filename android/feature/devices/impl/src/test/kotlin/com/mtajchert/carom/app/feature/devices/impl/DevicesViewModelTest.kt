@@ -1,5 +1,7 @@
 package com.mtajchert.carom.app.feature.devices.impl
 
+import com.mtajchert.carom.app.core.data.sync.CaromSync
+import java.io.IOException
 import com.mtajchert.carom.app.core.data.sync.LocalDeviceProfile
 import com.mtajchert.carom.app.core.data.sync.RevokeResult
 import com.mtajchert.carom.app.core.domain.ObserveReceiveMatrixUseCase
@@ -40,13 +42,18 @@ class DevicesViewModelTest {
             DeviceSummary("dev_self", "Pixel", DeviceKind.PHONE, "android", 1, isSelf = true, trusted = true),
         ),
     )
+    private var revokeError: IOException? = null
+    private val revoking = object : CaromSync by sync {
+        override suspend fun revoke(deviceId: String): RevokeResult = revokeError?.let { throw it } ?: sync.revoke(deviceId)
+    }
+
     // Built lazily, after MainDispatcherRule has installed the test Main dispatcher.
     private val viewModel by lazy {
         DevicesViewModel(
             devices,
             ObserveReceiveMatrixUseCase(directory, vault, receiveRules),
             RenameThisDeviceUseCase(prefs, sync),
-            RemoveDeviceUseCase(sync),
+            RemoveDeviceUseCase(revoking),
             SetReceiveRuleUseCase(directory, vault, receiveRules, { LocalDeviceProfile("Pixel", com.mtajchert.carom.app.core.protocol.DeviceKind.PHONE, "android", "1.0.0") }, sync),
         )
     }
@@ -92,5 +99,14 @@ class DevicesViewModelTest {
         assertEquals(DevicesMessage.RENAMED, viewModel.uiState.value.message)
         assertEquals("Work phone", prefs.current.deviceName)
         assertEquals(1, sync.published)
+    }
+
+    @Test
+    fun `an unreadable vault is reported instead of crashing`() = runTest {
+        revokeError = IOException("vault temporarily unavailable")
+        collectState()
+        viewModel.remove("dev_other")
+        assertEquals(DevicesMessage.FAILED, viewModel.uiState.value.message)
+        assertEquals(false, viewModel.uiState.value.busy)
     }
 }
