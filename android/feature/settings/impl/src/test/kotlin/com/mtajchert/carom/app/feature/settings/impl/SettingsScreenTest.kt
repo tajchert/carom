@@ -144,6 +144,20 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("Could not reach your Hub", substring = true).assertIsDisplayed()
     }
 
+    @Test
+    fun unpairedOffersSetupInsteadOfForwardingControls() {
+        var setUps = 0
+        composeRule.setContent {
+            CaromTheme {
+                SettingsContent(state = paired.copy(paired = false), actions = SettingsActions(onSetUp = { setUps++ }))
+            }
+        }
+        assertTrue(composeRule.onAllNodesWithTextCount("Pause notification forwarding") == 0)
+        assertTrue(composeRule.onAllNodesWithTextCount("Actions from Mac") == 0)
+        composeRule.onNodeWithText("Set up Carom").performClick()
+        assertEquals(1, setUps)
+    }
+
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(text: String): Int =
         onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().size
 }

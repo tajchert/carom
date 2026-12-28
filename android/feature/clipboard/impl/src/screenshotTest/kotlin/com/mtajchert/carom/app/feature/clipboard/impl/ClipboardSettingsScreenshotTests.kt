@@ -1,5 +1,6 @@
 package com.mtajchert.carom.app.feature.clipboard.impl
 
+import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.android.tools.screenshot.PreviewTest
@@ -48,3 +49,8 @@ fun ClipboardSettingsNoDevicesScreenshotTest() = Settings(ClipboardSettingsState
 @LargeFontPreview
 @Composable
 fun ClipboardSettingsLargeFontScreenshotTest() = Settings(populated.copy(receiveFromAll = false))
+
+@PreviewTest
+@Preview(name = "Dark", showBackground = true, widthDp = 412, heightDp = 892, uiMode = Configuration.UI_MODE_NIGHT_YES, apiLevel = 36)
+@Composable
+fun ClipboardSettingsDarkScreenshotTest() = Settings(populated.copy(receiveFromAll = false))

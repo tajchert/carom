@@ -1,5 +1,6 @@
 package com.mtajchert.carom.app.feature.settings.impl
 
+import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.android.tools.screenshot.PreviewTest
@@ -65,3 +66,8 @@ fun SettingsActionsOffScreenshotTest() = Settings(paired.copy(actionsFromMac = A
 @Preview(name = "Phone leave failed", showBackground = true, widthDp = 412, heightDp = 1720, apiLevel = 36)
 @Composable
 fun SettingsLeaveFailedScreenshotTest() = Settings(paired.copy(message = SettingsMessage.LEAVE_FAILED, canForgetHub = true))
+
+@PreviewTest
+@Preview(name = "Dark", showBackground = true, widthDp = 412, heightDp = 892, uiMode = Configuration.UI_MODE_NIGHT_YES, apiLevel = 36)
+@Composable
+fun SettingsDarkScreenshotTest() = Settings(paired)

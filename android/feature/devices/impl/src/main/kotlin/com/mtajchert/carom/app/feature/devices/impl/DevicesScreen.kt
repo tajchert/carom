@@ -126,9 +126,9 @@ fun DevicesContent(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 if (state.loading && state.devices.isEmpty()) {
-                CaromLoadingIndicator(Modifier.padding(32.dp))
-            }
-            if (!state.loading && state.devices.isEmpty()) {
+                    CaromLoadingIndicator(Modifier.padding(32.dp))
+                }
+                if (!state.loading && state.devices.isEmpty()) {
                     Text(stringResource(R.string.feature_devices_empty), style = MaterialTheme.typography.bodyLarge)
                 }
                 state.devices.forEach { device ->
@@ -238,17 +238,17 @@ private fun DeviceRow(device: DeviceSummary, now: Long, enabled: Boolean, onRena
                         device.lastSeen?.let { stringResource(R.string.feature_devices_last_seen, relativeTime(it, now)) }
                             ?: stringResource(R.string.feature_devices_last_seen_never),
                     )
-                if (device.kind != null) {
-                    CaromStateChip(Icons.Filled.CheckCircle, stringResource(R.string.feature_devices_chip_verified))
-                } else {
-                    CaromStateChip(
-                        icon = Icons.Outlined.GppMaybe,
-                        label = stringResource(R.string.feature_devices_chip_unverified),
-                        container = MaterialTheme.colorScheme.errorContainer,
-                        content = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
-                }
+                    if (device.kind != null) {
+                        CaromStateChip(Icons.Filled.CheckCircle, stringResource(R.string.feature_devices_chip_verified))
+                    } else {
+                        CaromStateChip(
+                            icon = Icons.Outlined.GppMaybe,
+                            label = stringResource(R.string.feature_devices_chip_unverified),
+                            container = MaterialTheme.colorScheme.errorContainer,
+                            content = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                    }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 if (device.isSelf) {

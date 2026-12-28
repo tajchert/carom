@@ -1,5 +1,7 @@
 package com.mtajchert.carom.app.feature.clipboard.impl
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -75,5 +77,11 @@ class ClipboardSettingsScreenTest {
         show(state.copy(receiveFromAll = true))
 
         assertEquals(1, composeRule.onAllNodesWithText("Home PC").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `checkbox rows are tall enough to tap`() {
+        show()
+        composeRule.onAllNodesWithText("Work Mac")[0].assertHeightIsAtLeast(48.dp)
     }
 }

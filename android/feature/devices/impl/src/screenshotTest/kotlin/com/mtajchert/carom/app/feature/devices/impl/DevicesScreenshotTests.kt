@@ -1,5 +1,6 @@
 package com.mtajchert.carom.app.feature.devices.impl
 
+import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.android.tools.screenshot.PreviewTest
@@ -26,7 +27,13 @@ private val populated = DevicesUiState(
         DeviceSummary(LAPTOP, "Home laptop", DeviceKind.DESKTOP, "macos", NOW - 3 * 24 * 60 * MINUTE, isSelf = false, trusted = true),
     ),
     matrix = ReceiveMatrix(
-        types = listOf(MessageTypes.NOTIFICATION_DISMISS, MessageTypes.CLIPBOARD_SET),
+        types = listOf(
+            MessageTypes.NOTIFICATION_DISMISS,
+            MessageTypes.CLIPBOARD_SET,
+            MessageTypes.NOTIFICATION_ACTION,
+            MessageTypes.MEDIA_COMMAND,
+            MessageTypes.NOTIFICATION_RESYNC,
+        ),
         senders = listOf(ReceiveSender(MAC, "Work Mac"), ReceiveSender(LAPTOP, "Home laptop")),
         allowed = mapOf(
             MessageTypes.NOTIFICATION_DISMISS to setOf(MAC, LAPTOP),
@@ -62,3 +69,18 @@ fun DevicesOnlyThisDeviceScreenshotTest() = Devices(
         matrix = ReceiveMatrix(listOf(MessageTypes.CLIPBOARD_SET), emptyList(), emptyMap()),
     ),
 )
+
+@PreviewTest
+@Preview(name = "Dark", showBackground = true, widthDp = 412, heightDp = 892, uiMode = Configuration.UI_MODE_NIGHT_YES, apiLevel = 36)
+@Composable
+fun DevicesDarkScreenshotTest() = Devices(populated)
+
+@PreviewTest
+@Preview(name = "Phone", showBackground = true, widthDp = 412, heightDp = 892, apiLevel = 36)
+@Composable
+fun DevicesLoadingScreenshotTest() = Devices(DevicesUiState())
+
+@PreviewTest
+@Preview(name = "Phone", showBackground = true, widthDp = 412, heightDp = 892, apiLevel = 36)
+@Composable
+fun DevicesBusyScreenshotTest() = Devices(populated.copy(busy = true))

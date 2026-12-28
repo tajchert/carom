@@ -1,5 +1,7 @@
 package com.mtajchert.carom.app.feature.devices.impl
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
@@ -104,5 +106,24 @@ class DevicesScreenTest {
         composeRule.onNodeWithText("From Mac").performScrollTo()
         current = state.copy(message = DevicesMessage.REMOVE_FAILED)
         composeRule.onNodeWithText("Could not reach your Hub", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun matrixRowsAreTallEnoughToTap() {
+        show()
+        composeRule.onNodeWithText("From Mac").assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun theClockAdvancesWhileTheScreenIsOpen() {
+        var time = 0L
+        var seen = -1L
+        composeRule.setContent { seen = rememberNow { time } }
+        composeRule.waitForIdle()
+        assertEquals(0L, seen)
+        time = 60_000L
+        composeRule.mainClock.advanceTimeBy(60_000L)
+        composeRule.waitForIdle()
+        assertEquals(60_000L, seen)
     }
 }
