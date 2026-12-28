@@ -2,9 +2,8 @@ package com.mtajchert.carom.app.feature.clipboard.impl
 
 import com.mtajchert.carom.app.core.domain.ClipboardSendOutcome
 import com.mtajchert.carom.app.core.domain.SendClipboardUseCase
+import java.io.IOException
 import javax.inject.Inject
-
-enum class ClipboardSendStatus { SENT, QUEUED, TOO_LARGE, EMPTY, NO_RECIPIENTS, FAILED, NOT_PAIRED, SKIPPED_ECHO }
 
 /**
  * The single entry for every send path (transparent activity, share target, tile): applies echo
@@ -15,19 +14,17 @@ class ClipboardSender @Inject constructor(
     private val echo: EchoGuard,
     private val targets: ClipboardSendTargets,
 ) {
-    suspend fun send(text: String, sensitive: Boolean): ClipboardSendStatus {
-        if (text.isEmpty()) return ClipboardSendStatus.EMPTY
-        if (echo.isEcho(text)) return ClipboardSendStatus.SKIPPED_ECHO
-        val onlyTo = targets.current()
-        if (onlyTo != null && onlyTo.isEmpty()) return ClipboardSendStatus.NO_RECIPIENTS
-        return when (sendClipboard(text = text, sensitive = sensitive, onlyTo = onlyTo)) {
-            ClipboardSendOutcome.SENT -> ClipboardSendStatus.SENT
-            ClipboardSendOutcome.QUEUED -> ClipboardSendStatus.QUEUED
-            ClipboardSendOutcome.TOO_LARGE -> ClipboardSendStatus.TOO_LARGE
-            ClipboardSendOutcome.EMPTY -> ClipboardSendStatus.EMPTY
-            ClipboardSendOutcome.NO_RECIPIENTS -> ClipboardSendStatus.NO_RECIPIENTS
-            ClipboardSendOutcome.FAILED -> ClipboardSendStatus.FAILED
-            ClipboardSendOutcome.NOT_PAIRED -> ClipboardSendStatus.NOT_PAIRED
+    /** Null when [text] just arrived from another device and was not sent back. */
+    suspend fun send(text: String, sensitive: Boolean): ClipboardSendOutcome? {
+        if (text.isEmpty()) return ClipboardSendOutcome.EMPTY
+        if (echo.isEcho(text)) return null
+        return try {
+            val onlyTo = targets.current()
+            if (onlyTo != null && onlyTo.isEmpty()) return ClipboardSendOutcome.NO_RECIPIENTS
+            sendClipboard(text = text, sensitive = sensitive, onlyTo = onlyTo)
+        } catch (_: IOException) {
+            // A briefly unreadable Keystore or a storage error: say so instead of crashing.
+            ClipboardSendOutcome.FAILED
         }
     }
 }

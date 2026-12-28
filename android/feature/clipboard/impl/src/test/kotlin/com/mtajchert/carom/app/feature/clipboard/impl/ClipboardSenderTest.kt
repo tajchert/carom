@@ -1,13 +1,18 @@
 package com.mtajchert.carom.app.feature.clipboard.impl
 
+import com.mtajchert.carom.app.core.data.sync.CaromSync
 import com.mtajchert.carom.app.core.data.sync.SendResult
+import com.mtajchert.carom.app.core.domain.ClipboardSendOutcome
 import com.mtajchert.carom.app.core.domain.SendClipboardUseCase
+import com.mtajchert.carom.app.core.security.VaultUnavailableException
 import com.mtajchert.carom.app.core.testing.sync.FakeCaromSync
 import com.mtajchert.carom.app.core.testing.sync.FakeSyncWorkScheduler
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class ClipboardSenderTest {
     private val sync = FakeCaromSync()
@@ -18,7 +23,7 @@ class ClipboardSenderTest {
 
     @Test
     fun `sends to everyone by default`() = runTest {
-        assertEquals(ClipboardSendStatus.SENT, sender.send("hi", sensitive = false))
+        assertEquals(ClipboardSendOutcome.SENT, sender.send("hi", sensitive = false))
 
         val sent = sync.sent.single()
         assertEquals(null, sent.onlyTo)
@@ -38,33 +43,51 @@ class ClipboardSenderTest {
     fun `skips text that just arrived from another device`() = runTest {
         echo.remember("round trip")
 
-        assertEquals(ClipboardSendStatus.SKIPPED_ECHO, sender.send("round trip", sensitive = false))
+        assertEquals(null, sender.send("round trip", sensitive = false))
         assertTrue(sync.sent.isEmpty())
-        assertEquals(ClipboardSendStatus.SENT, sender.send("new text", sensitive = false))
+        assertEquals(ClipboardSendOutcome.SENT, sender.send("new text", sensitive = false))
     }
 
     @Test
     fun `an empty selection sends nowhere`() = runTest {
         targets.state.value = emptySet()
 
-        assertEquals(ClipboardSendStatus.NO_RECIPIENTS, sender.send("hi", sensitive = false))
+        assertEquals(ClipboardSendOutcome.NO_RECIPIENTS, sender.send("hi", sensitive = false))
         assertTrue(sync.sent.isEmpty())
     }
 
     @Test
     fun `engine results map to statuses and a queued send schedules a flush`() = runTest {
         sync.nextSendResult = SendResult.TooLarge
-        assertEquals(ClipboardSendStatus.TOO_LARGE, sender.send("x", false))
+        assertEquals(ClipboardSendOutcome.TOO_LARGE, sender.send("x", false))
         sync.nextSendResult = SendResult.Queued("id")
-        assertEquals(ClipboardSendStatus.QUEUED, sender.send("x", false))
+        assertEquals(ClipboardSendOutcome.QUEUED, sender.send("x", false))
         assertEquals(1, scheduler.flushes)
         sync.nextSendResult = SendResult.NotPaired
-        assertEquals(ClipboardSendStatus.NOT_PAIRED, sender.send("x", false))
+        assertEquals(ClipboardSendOutcome.NOT_PAIRED, sender.send("x", false))
+    }
+
+    @Test
+    fun `an unreadable vault is a failed send, not a crash`() = runTest {
+        val broken = object : CaromSync by sync {
+            override suspend fun send(
+                type: String,
+                body: JsonObject,
+                replyTo: String?,
+                replyToSender: String?,
+                onlyTo: Set<String>?,
+                collapse: Boolean,
+                ttlS: Long?,
+            ): SendResult = throw VaultUnavailableException(IOException("keystore"))
+        }
+        val sender = ClipboardSender(SendClipboardUseCase(broken, scheduler), echo, targets)
+
+        assertEquals(ClipboardSendOutcome.FAILED, sender.send("hi", sensitive = false))
     }
 
     @Test
     fun `text over 64 KB is refused before the engine is called`() = runTest {
-        assertEquals(ClipboardSendStatus.TOO_LARGE, sender.send("a".repeat(70_000), false))
+        assertEquals(ClipboardSendOutcome.TOO_LARGE, sender.send("a".repeat(70_000), false))
         assertTrue(sync.sent.isEmpty())
     }
 }

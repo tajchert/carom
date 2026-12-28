@@ -11,21 +11,22 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.annotation.StringRes
 import androidx.lifecycle.lifecycleScope
+import com.mtajchert.carom.app.core.domain.ClipboardSendOutcome
 import com.mtajchert.carom.app.feature.clipboard.api.ClipboardSend
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @StringRes
-internal fun ClipboardSendStatus.messageRes(): Int = when (this) {
-    ClipboardSendStatus.SENT -> R.string.feature_clipboard_sent
-    ClipboardSendStatus.QUEUED -> R.string.feature_clipboard_queued
-    ClipboardSendStatus.TOO_LARGE -> R.string.feature_clipboard_too_large
-    ClipboardSendStatus.EMPTY -> R.string.feature_clipboard_empty
-    ClipboardSendStatus.NO_RECIPIENTS -> R.string.feature_clipboard_no_recipients
-    ClipboardSendStatus.FAILED -> R.string.feature_clipboard_failed
-    ClipboardSendStatus.NOT_PAIRED -> R.string.feature_clipboard_not_paired
-    ClipboardSendStatus.SKIPPED_ECHO -> R.string.feature_clipboard_echo
+internal fun ClipboardSendOutcome?.messageRes(): Int = when (this) {
+    ClipboardSendOutcome.SENT -> R.string.feature_clipboard_sent
+    ClipboardSendOutcome.QUEUED -> R.string.feature_clipboard_queued
+    ClipboardSendOutcome.TOO_LARGE -> R.string.feature_clipboard_too_large
+    ClipboardSendOutcome.EMPTY -> R.string.feature_clipboard_empty
+    ClipboardSendOutcome.NO_RECIPIENTS -> R.string.feature_clipboard_no_recipients
+    ClipboardSendOutcome.FAILED -> R.string.feature_clipboard_failed
+    ClipboardSendOutcome.NOT_PAIRED -> R.string.feature_clipboard_not_paired
+    null -> R.string.feature_clipboard_echo
 }
 
 /**
@@ -55,13 +56,13 @@ class ClipboardSendActivity : ComponentActivity() {
         handled = true
         val clip = ClipboardAccess.read(this)
         if (clip == null) {
-            finishWith(ClipboardSendStatus.EMPTY)
+            finishWith(ClipboardSendOutcome.EMPTY)
             return
         }
         lifecycleScope.launch { finishWith(sender.send(clip.text, clip.sensitive)) }
     }
 
-    private fun finishWith(status: ClipboardSendStatus) {
+    private fun finishWith(status: ClipboardSendOutcome?) {
         Toast.makeText(applicationContext, status.messageRes(), Toast.LENGTH_SHORT).show()
         finish()
     }
@@ -83,14 +84,14 @@ class ShareTargetActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val text = if (intent?.action == Intent.ACTION_SEND) intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() else null
         if (text.isNullOrEmpty()) {
-            finishWith(ClipboardSendStatus.EMPTY)
+            finishWith(ClipboardSendOutcome.EMPTY)
             return
         }
         // The shared text is not known to be sensitive; password managers use the clipboard path.
         lifecycleScope.launch { finishWith(sender.send(text, sensitive = false)) }
     }
 
-    private fun finishWith(status: ClipboardSendStatus) {
+    private fun finishWith(status: ClipboardSendOutcome?) {
         Toast.makeText(applicationContext, status.messageRes(), Toast.LENGTH_SHORT).show()
         finish()
     }
