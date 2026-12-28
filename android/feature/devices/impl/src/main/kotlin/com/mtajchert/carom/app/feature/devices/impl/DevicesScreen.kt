@@ -308,6 +308,9 @@ private fun typeLabel(type: String): Int = when (type) {
     MessageTypes.NOTIFICATION_DISMISS -> R.string.feature_devices_type_dismiss
     MessageTypes.CLIPBOARD_SET -> R.string.feature_devices_type_clipboard
     MessageTypes.DEVICE_STATUS -> R.string.feature_devices_type_status
+    MessageTypes.NOTIFICATION_ACTION -> R.string.feature_devices_type_action
+    MessageTypes.MEDIA_COMMAND -> R.string.feature_devices_type_media
+    MessageTypes.NOTIFICATION_RESYNC -> R.string.feature_devices_type_resync
     else -> R.string.feature_devices_type_other
 }
 

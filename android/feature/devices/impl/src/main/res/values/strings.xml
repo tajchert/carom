@@ -42,10 +42,13 @@
     <string name="feature_devices_receive_empty">Pair another device to choose what it may send here.</string>
     <string name="feature_devices_receive_from">From %1$s</string>
     <string name="feature_devices_type_notifications">Notifications</string>
-    <string name="feature_devices_type_notification_removals">Removed notifications</string>
-    <string name="feature_devices_type_dismiss">Dismiss requests</string>
+    <string name="feature_devices_type_notification_removals">Cleared notifications</string>
+    <string name="feature_devices_type_dismiss">Dismissing notifications</string>
     <string name="feature_devices_type_clipboard">Clipboard</string>
-    <string name="feature_devices_type_status">Battery status</string>
+    <string name="feature_devices_type_status">Battery level</string>
+    <string name="feature_devices_type_action">Replies and buttons</string>
+    <string name="feature_devices_type_media">Media controls</string>
+    <string name="feature_devices_type_resync">Resending notifications</string>
     <string name="feature_devices_type_other">Other items</string>
 
     <string name="feature_devices_just_now">just now</string>
