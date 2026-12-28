@@ -805,15 +805,23 @@ class NotificationForwarderTest {
     }
 
     @Test
-    fun `catch up keeps only when locked, and what it skips stays skipped`() = runTest {
+    fun `a notification skipped while unlocked stays skipped after a restart`() = runTest {
         prefs.setForwardOnlyWhenLocked(true)
-        fun active() = listOf(NotificationForwarder.Active("k1") { snapshot() })
-        forwarder().catchUp(::active)
+        forwarder().onPosted("k1") { snapshot() }
         runCurrent()
+
         locked = true
-        forwarder().catchUp(::active)
+        forwarder().catchUp { listOf(NotificationForwarder.Active("k1") { snapshot() }) }
         runCurrent()
         assertTrue(fake.sent.isEmpty())
+    }
+
+    @Test
+    fun `catch up forwards what was posted while unbound although the phone is unlocked by now`() = runTest {
+        prefs.setForwardOnlyWhenLocked(true)
+        forwarder().catchUp { listOf(NotificationForwarder.Active("k1") { snapshot() }) }
+        runCurrent()
+        assertEquals("hello", postedText(0))
     }
 
     @Test
